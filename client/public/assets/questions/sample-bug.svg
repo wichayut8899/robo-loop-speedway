@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 420 180" width="420" height="180">
+  <rect width="420" height="180" rx="16" fill="#fef3c7" stroke="#d97706" stroke-width="4"/>
+  <text x="210" y="28" text-anchor="middle" font-family="Kanit, Tahoma, sans-serif" font-size="16" font-weight="700" fill="#78350f">ภาพประกอบตัวอย่าง: การหาข้อผิดพลาด (Debug)</text>
+  <g transform="translate(30,48)">
+    <rect x="0" y="12" width="80" height="84" rx="12" fill="#22c55e" stroke="#14532d" stroke-width="2"/>
+    <text x="40" y="48" text-anchor="middle" font-family="Kanit, Tahoma, sans-serif" font-size="13" font-weight="700" fill="#ffffff">ขั้นที่ 1</text>
+    <text x="40" y="70" text-anchor="middle" font-family="Kanit, Tahoma, sans-serif" font-size="14" font-weight="700" fill="#ffffff">เปิดไฟ</text>
+
+    <path d="M84 54 L104 54" stroke="#78350f" stroke-width="4"/>
+    <rect x="106" y="12" width="128" height="84" rx="12" fill="#ef4444" stroke="#7f1d1d" stroke-width="3"/>
+    <text x="170" y="42" text-anchor="middle" font-family="Kanit, Tahoma, sans-serif" font-size="13" font-weight="700" fill="#fef08a">ขั้นที่ 2 (ผิดจุด!)</text>
+    <text x="170" y="68" text-anchor="middle" font-family="Kanit, Tahoma, sans-serif" font-size="15" font-weight="700" fill="#ffffff">เดินชนกำแพง</text>
+
+    <path d="M238 54 L258 54" stroke="#78350f" stroke-width="4"/>
+    <rect x="260" y="12" width="100" height="84" rx="12" fill="#3b82f6" stroke="#1e3a8a" stroke-width="2"/>
+    <text x="310" y="48" text-anchor="middle" font-family="Kanit, Tahoma, sans-serif" font-size="13" font-weight="700" fill="#ffffff">ขั้นที่ 3</text>
+    <text x="310" y="70" text-anchor="middle" font-family="Kanit, Tahoma, sans-serif" font-size="14" font-weight="700" fill="#ffffff">ถึงเส้นชัย</text>
+  </g>
+</svg>

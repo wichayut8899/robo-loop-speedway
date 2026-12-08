@@ -1,0 +1,11 @@
+services:
+  - type: web
+    name: robo-loop-speedway
+    runtime: node
+    plan: free
+    buildCommand: npm install && npm run build
+    startCommand: npm start
+    healthCheckPath: /api/info
+    envVars:
+      - key: NODE_VERSION
+        value: 18.20.4

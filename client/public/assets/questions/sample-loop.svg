@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 420 180" width="420" height="180">
+  <rect width="420" height="180" rx="16" fill="#f3e8ff" stroke="#9333ea" stroke-width="4"/>
+  <text x="210" y="28" text-anchor="middle" font-family="Kanit, Tahoma, sans-serif" font-size="16" font-weight="700" fill="#581c87">ภาพประกอบตัวอย่าง: การทำงานแบบทำซ้ำ (Loop)</text>
+  <g transform="translate(36,48)">
+    <!-- Loop container block -->
+    <rect x="0" y="0" width="215" height="108" rx="14" fill="#c084fc" stroke="#6b21a8" stroke-width="3"/>
+    <text x="16" y="26" font-family="Kanit, Tahoma, sans-serif" font-size="16" font-weight="700" fill="#ffffff">ทำซ้ำ 3 ครั้ง</text>
+    <rect x="20" y="38" width="175" height="28" rx="8" fill="#38bdf8" stroke="#0369a1" stroke-width="2"/>
+    <text x="107" y="57" text-anchor="middle" font-family="Kanit, Tahoma, sans-serif" font-size="14" font-weight="700" fill="#ffffff">เดินหน้า 1 ก้าว</text>
+    <rect x="20" y="72" width="175" height="26" rx="8" fill="#fbbf24" stroke="#b45309" stroke-width="2"/>
+    <text x="107" y="90" text-anchor="middle" font-family="Kanit, Tahoma, sans-serif" font-size="14" font-weight="700" fill="#78350f">เก็บเหรียญ 1 เหรียญ</text>
+    <!-- Result preview -->
+    <path d="M228 54 L264 54" stroke="#6b21a8" stroke-width="5" stroke-linecap="round"/>
+    <polygon points="274,54 258,44 258,64" fill="#6b21a8"/>
+    <rect x="282" y="14" width="70" height="80" rx="12" fill="#ffffff" stroke="#9333ea" stroke-width="3"/>
+    <text x="317" y="48" text-anchor="middle" font-family="Kanit, Tahoma, sans-serif" font-size="24" font-weight="700" fill="#7e22ce">?</text>
+    <text x="317" y="74" text-anchor="middle" font-family="Kanit, Tahoma, sans-serif" font-size="13" font-weight="600" fill="#581c87">กี่ก้าว</text>
+  </g>
+</svg>

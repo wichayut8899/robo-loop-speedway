@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="th">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Robo-Loop Speedway — หน้าควบคุมสำหรับคุณครู</title>
+  </head>
+  <body class="teacher-page">
+    <div id="app">
+      <!-- หน้าจอสร้างห้องเรียนสำหรับคุณครู -->
+      <div id="teacher-setup-overlay" class="fullscreen-lobby"></div>
+
+      <!-- แถบ HUD ด้านบนสำหรับครู -->
+      <header class="hud-top teacher-hud-top">
+        <div class="brand-badge">
+          <span class="brand-title">Robo-Loop Speedway — หน้าคุณครู</span>
+          <span class="brand-sub" id="teacher-grade-sub">กระดานกลางห้องเรียน (วิทยาการคำนวณ ป.2–ป.3)</span>
+        </div>
+
+        <div class="round-phase-card" id="teacher-round-card">
+          <span class="rp-round" id="teacher-round">รอเริ่มเกม</span>
+          <span class="rp-phase" id="teacher-phase">ห้องรอ</span>
+          <span class="rp-timer" id="teacher-timer">--</span>
+        </div>
+
+        <div class="teacher-perf-mini" id="teacher-perf-mini">
+          <span>FPS: <strong id="t-perf-fps">--</strong></span>
+          <span>Tris: <strong id="t-perf-tris">--</strong></span>
+          <span>Calls: <strong id="t-perf-calls">--</strong></span>
+          <span id="t-perf-gl">WebGL 1</span>
+        </div>
+      </header>
+
+      <!-- แถบสลับโหมดสำหรับมือถือแนวตั้ง (ซ่อนอัตโนมัติบนจอคอม) -->
+      <nav class="teacher-mobile-tabs" id="teacher-mobile-tabs" aria-label="สลับมุมมองมือถือ">
+        <button type="button" class="m-tab-btn active" id="btn-mtab-ctrl">
+          แผงควบคุม &amp; รายชื่อ
+        </button>
+        <button type="button" class="m-tab-btn" id="btn-mtab-board">
+          ดูกระดาน 3D
+        </button>
+      </nav>
+
+      <!-- พื้นที่หลัก: กระดาน 3D + แผงควบคุมครู -->
+      <div class="workspace-row teacher-workspace">
+        <main id="stage-container">
+          <canvas id="webgl-canvas"></canvas>
+          <canvas id="overlay-canvas"></canvas>
+          <div id="teacher-board-banner" class="teacher-board-banner" style="display: none"></div>
+        </main>
+
+        <aside class="side-dock teacher-dock" id="teacher-sidebar"></aside>
+      </div>
+
+      <!-- แถบคำอธิบายช่องพิเศษด้านล่าง -->
+      <footer class="bottom-bar teacher-bottom-bar">
+        <div class="legend-strip">
+          <span class="legend-chip chip-start">ช่อง 12 เริ่ม/เส้นชัย</span>
+          <span class="legend-chip chip-tailwind">ช่อง 3, 9 ลมส่ง (+2)</span>
+          <span class="legend-chip chip-malfunction">ช่อง 5, 11 ขัดข้อง (-1)</span>
+        </div>
+
+        <div class="control-strip">
+          <span class="ws-status-pill" id="teacher-ws-status">กำลังเชื่อมต่อ...</span>
+          <button type="button" class="ctrl-btn secondary" id="btn-teacher-tags">
+            ป้ายชื่อ: แสดงทั้งหมด
+          </button>
+          <a class="ctrl-btn secondary link-btn" href="/">เปิดหน้านักเรียน</a>
+        </div>
+      </footer>
+    </div>
+
+    <script type="module" src="/src/teacherMain.js"></script>
+  </body>
+</html>

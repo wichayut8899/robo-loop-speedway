@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="th">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Robo-Loop Speedway — หน้าจอนักเรียน</title>
+  </head>
+  <body>
+    <div id="app">
+      <!-- หน้าจอ 4 ขั้นก่อนเริ่มแข่ง: เข้าห้อง > เลือกตัวละคร > จับคู่ > รอ -->
+      <div id="student-lobby-overlay" class="fullscreen-lobby"></div>
+
+      <!-- แถบ HUD ด้านบนระหว่างเล่น -->
+      <header class="hud-top">
+        <div class="brand-badge">
+          <span class="brand-title">Robo-Loop Speedway</span>
+          <span class="brand-sub" id="hud-grade-sub">ห้องเรียนวิทยาการคำนวณ ป.2–ป.3</span>
+        </div>
+
+        <div class="round-phase-card" id="round-phase-card">
+          <span class="rp-round" id="hud-round">รอเริ่มเกม</span>
+          <span class="rp-phase" id="hud-phase">-</span>
+          <span class="rp-timer" id="hud-timer">--</span>
+        </div>
+
+        <div class="own-team-card" id="own-team-card">
+          <div class="own-team-item">
+            <span class="label">ทีมของฉัน</span>
+            <strong id="hud-team-name">-</strong>
+          </div>
+          <div class="own-team-sep"></div>
+          <div class="own-team-item">
+            <span class="label">รอบสนาม</span>
+            <strong id="hud-lap">รอบที่ 1</strong>
+          </div>
+          <div class="own-team-sep"></div>
+          <div class="own-team-item">
+            <span class="label">ตำแหน่ง</span>
+            <strong id="hud-tile">จุดเริ่มต้น</strong>
+          </div>
+          <div class="own-team-sep"></div>
+          <div class="own-team-item highlight-rank">
+            <span class="label">อันดับ</span>
+            <strong id="hud-rank">-</strong>
+          </div>
+        </div>
+      </header>
+
+      <!-- พื้นที่หลัก: กระดาน 3D + แผงคำถาม/ทอยเต๋า/ผลสรุป + แผงข้างขวา -->
+      <div class="workspace-row">
+        <main id="stage-container">
+          <canvas id="webgl-canvas"></canvas>
+          <canvas id="overlay-canvas"></canvas>
+          <div id="gameplay-overlay"></div>
+          <div id="reconnect-banner" class="reconnect-banner" style="display: none">
+            การเชื่อมต่อขาดหาย กำลังต่อกลับเข้าห้องเดิมอัตโนมัติ...
+          </div>
+        </main>
+
+        <aside class="side-dock" id="side-dock">
+          <section class="perf-panel" id="perf-panel">
+            <div class="perf-header">
+              <span>ตัวเลขประสิทธิภาพ</span>
+              <span class="badge-pill" id="perf-status">กำลังวัด...</span>
+            </div>
+            <div class="perf-grid">
+              <div class="perf-row">
+                <span>FPS (ปัจจุบัน / เฉลี่ย)</span>
+                <strong id="perf-fps">-- / --</strong>
+              </div>
+              <div class="perf-row">
+                <span>เวลาเฟรม</span>
+                <strong id="perf-ms">-- ms</strong>
+              </div>
+              <div class="perf-row">
+                <span>Triangles (≤ 60,000)</span>
+                <strong id="perf-tris">--</strong>
+              </div>
+              <div class="perf-row">
+                <span>Draw Calls (≤ 70)</span>
+                <strong id="perf-calls">--</strong>
+              </div>
+              <div class="perf-row">
+                <span>กราฟิก</span>
+                <strong id="perf-gl">--</strong>
+              </div>
+              <div class="perf-row">
+                <span>ตัวละครบนสนาม</span>
+                <strong id="perf-actors">0 ตัว</strong>
+              </div>
+            </div>
+          </section>
+
+          <section class="leaderboard-panel" id="leaderboard-panel">
+            <div class="panel-header">
+              <span>อันดับทีม</span>
+              <button type="button" class="mini-btn" id="btn-toggle-lb">ซ่อนแผงข้าง</button>
+            </div>
+            <ul class="leaderboard-list" id="leaderboard-list"></ul>
+          </section>
+        </aside>
+      </div>
+
+      <!-- แถบคำอธิบายช่องพิเศษและปุ่มสถานะด้านล่าง -->
+      <footer class="bottom-bar">
+        <div class="legend-strip">
+          <span class="legend-chip chip-start">ช่อง 12 เริ่ม/เส้นชัย</span>
+          <span class="legend-chip chip-tailwind">ช่อง 3, 9 ลมส่ง (+2)</span>
+          <span class="legend-chip chip-malfunction">ช่อง 5, 11 ขัดข้อง (-1)</span>
+        </div>
+
+        <div class="control-strip">
+          <span class="ws-status-pill" id="hud-ws-status">กำลังเชื่อมต่อ...</span>
+          <button type="button" class="ctrl-btn secondary" id="btn-toggle-tags">
+            ป้ายชื่อ: ทั้งหมด
+          </button>
+          <button type="button" class="ctrl-btn secondary" id="btn-show-dock" style="display: none">
+            แสดงอันดับ/FPS
+          </button>
+        </div>
+      </footer>
+    </div>
+
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>

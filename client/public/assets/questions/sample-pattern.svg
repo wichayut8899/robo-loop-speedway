@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 420 180" width="420" height="180">
+  <rect width="420" height="180" rx="16" fill="#dcfce7" stroke="#16a34a" stroke-width="4"/>
+  <text x="210" y="28" text-anchor="middle" font-family="Kanit, Tahoma, sans-serif" font-size="16" font-weight="700" fill="#14532d">ภาพประกอบตัวอย่าง: แบบรูปและลำดับ (Pattern)</text>
+  <g transform="translate(26,64)">
+    <!-- Circle Red -->
+    <circle cx="32" cy="40" r="24" fill="#ef4444" stroke="#7f1d1d" stroke-width="3"/>
+    <!-- Square Blue -->
+    <rect x="74" y="16" width="48" height="48" rx="6" fill="#3b82f6" stroke="#1e3a8a" stroke-width="3"/>
+    <!-- Circle Red -->
+    <circle cx="164" cy="40" r="24" fill="#ef4444" stroke="#7f1d1d" stroke-width="3"/>
+    <!-- Square Blue -->
+    <rect x="206" y="16" width="48" height="48" rx="6" fill="#3b82f6" stroke="#1e3a8a" stroke-width="3"/>
+    <!-- Circle Red -->
+    <circle cx="296" cy="40" r="24" fill="#ef4444" stroke="#7f1d1d" stroke-width="3"/>
+    <!-- Question Mark Box -->
+    <rect x="332" y="14" width="52" height="52" rx="10" fill="#ffffff" stroke="#16a34a" stroke-width="3" stroke-dasharray="6 4"/>
+    <text x="358" y="50" text-anchor="middle" font-family="Kanit, Tahoma, sans-serif" font-size="28" font-weight="700" fill="#15803d">?</text>
+  </g>
+</svg>
