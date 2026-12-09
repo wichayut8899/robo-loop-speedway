@@ -1,421 +1,248 @@
-// สร้างโต๊ะทดลองและสนามแข่ง 12 ช่อง 3 ลู่ สไตล์ของเล่น Low-poly สีสด
-// รวม geometry เป็นเมชน้อยชิ้น (≈ 5 draw calls) ไม่มีของบังลู่ ไม่มีเงาเรียลไทม์
+// สร้างฉากเกาะลูกกวาดและสนามทางคดแบบงู 4 แถว × 8 ช่อง (รวม 32 ช่อง) + จุดเริ่ม + ปราสาทเส้นชัย
+// อ้างอิงโครงสร้างและพาเลตต์สีจาก mockup.js (Three.js 0.162.0, WebGL 1 friendly: merged geometry + vertex colors + ไม่มีเงาเรียลไทม์)
 
 import * as THREE from 'three';
+import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import {
   GAME_CONFIG,
   TILE_TYPE,
   getTileTypeByNumber,
 } from '../../../shared/constants.js';
-import {
-  TRACK_DIMS,
-  TRACK_PERIMETER,
-  TILE_ARC_LENGTH,
-  sampleTrackPoint,
-  getTileCenterS,
-  getTileSRange,
-} from '../../../shared/trackMath.js';
-import {
-  prepareColoredGeometry,
-  mergeColoredGeometries,
-  makeTransform,
-  createColoredQuad,
-} from './GeometryUtils.js';
+import { BOARD_DIMS, SNAKE_TILES } from '../../../shared/trackMath.js';
+import { mergeColoredGeometries } from './GeometryUtils.js';
 
-// พาเลตต์สีของเล่นสดใสสำหรับ 3 ลู่ (แยกสีลู่ชัดเจน และสลับโทนอ่อน-เข้มระหว่างช่องคี่/คู่)
-const LANE_COLORS_EVEN = ['#dff7f2', '#fff7db', '#e6f0ff'];
-const LANE_COLORS_ODD = ['#c7eee6', '#ffecad', '#cfe0ff'];
+const TILE_PALETTE = [0xff7eb0, 0x5ccbff, 0xffc93c, 0xb58cff, 0x6fe0a0];
+const TREE_COLORS = [0x4fcf7a, 0x7ee08a, 0x2fb88a, 0xff9fcb, 0xffc46b];
+const FLOWER_COLORS = [0xffffff, 0xffe14d, 0xff6f91, 0xb98cff];
 
 /**
- * สร้างแผ่นแถบตามโค้งของสนามระหว่าง [s0, s1] และรัศมี [r0, r1]
+ * เตรียมชิ้นส่วน geometry พร้อมไล่เฉดสีแนวตั้งเล็กน้อย (ตามเทคนิค mockup.js ให้ความนุ่มแบบของเล่น)
  */
-function addTrackRibbon(parts, s0, s1, r0, r1, yTop, yBottom, segments, topColor, sideColor) {
-  const step = (s1 - s0) / segments;
-  for (let i = 0; i < segments; i += 1) {
-    const sa = s0 + step * i;
-    const sb = s0 + step * (i + 1);
-    const aIn = sampleTrackPoint(sa, r0);
-    const aOut = sampleTrackPoint(sa, r1);
-    const bIn = sampleTrackPoint(sb, r0);
-    const bOut = sampleTrackPoint(sb, r1);
+function candyPart(baseGeom, hexColor, x, y, z, sx, sy, sz, rx, ry, rz) {
+  const g = baseGeom.index ? baseGeom.toNonIndexed() : baseGeom.clone();
+  if (g.attributes.uv) g.deleteAttribute('uv');
 
-    // หน้าด้านบน (winding ทวนเข็มเมื่อมองจาก +Y -> normal ชี้ขึ้น +Y)
-    parts.push(
-      createColoredQuad(
-        [aIn.x, yTop, aIn.z],
-        [aOut.x, yTop, aOut.z],
-        [bOut.x, yTop, bOut.z],
-        [bIn.x, yTop, bIn.z],
-        topColor
-      )
-    );
-
-    if (yBottom !== null && sideColor) {
-      // ขอบด้านนอก (normal ชี้ออกด้านนอก)
-      parts.push(
-        createColoredQuad(
-          [aOut.x, yTop, aOut.z],
-          [aOut.x, yBottom, aOut.z],
-          [bOut.x, yBottom, bOut.z],
-          [bOut.x, yTop, bOut.z],
-          sideColor
-        )
-      );
-      // ขอบด้านใน (normal ชี้เข้าเกาะกลาง)
-      parts.push(
-        createColoredQuad(
-          [bIn.x, yTop, bIn.z],
-          [bIn.x, yBottom, bIn.z],
-          [aIn.x, yBottom, aIn.z],
-          [aIn.x, yTop, aIn.z],
-          sideColor
-        )
-      );
-    }
+  const mat4 = new THREE.Matrix4().compose(
+    new THREE.Vector3(x || 0, y || 0, z || 0),
+    new THREE.Quaternion().setFromEuler(new THREE.Euler(rx || 0, ry || 0, rz || 0)),
+    new THREE.Vector3(
+      sx === undefined ? 1 : sx,
+      sy === undefined ? 1 : sy,
+      sz === undefined ? 1 : sz
+    )
+  );
+  g.applyMatrix4(mat4);
+  if (!g.attributes.normal) {
+    g.computeVertexNormals();
   }
+
+  g.computeBoundingBox();
+  const bb = g.boundingBox;
+  const h = Math.max(0.001, bb.max.y - bb.min.y);
+  const pos = g.attributes.position;
+  const c = new THREE.Color(hexColor);
+  const cols = new Float32Array(pos.count * 3);
+
+  for (let i = 0; i < pos.count; i += 1) {
+    const k = 0.78 + 0.26 * ((pos.getY(i) - bb.min.y) / h);
+    cols[i * 3] = Math.min(1, c.r * k);
+    cols[i * 3 + 1] = Math.min(1, c.g * k);
+    cols[i * 3 + 2] = Math.min(1, c.b * k);
+  }
+  g.setAttribute('color', new THREE.BufferAttribute(cols, 3));
+  return g;
 }
 
 /**
- * สร้างลวดลายแบนบนช่องพิเศษ (ไม่นูนสูง จึงไม่บังลู่และไม่ชนหุ่น)
+ * สร้างพื้นหลังท้องฟ้าไล่เฉดสีพาสเทล (Power-Of-Two 4×512 รองรับ WebGL 1)
  */
-function addSpecialTileDecals(parts, tileNumber, tileType, startS, endS) {
-  const yDecal = TRACK_DIMS.TRACK_TOP_Y + 0.012;
-  const tileLen = endS - startS;
-
-  if (tileType === TILE_TYPE.START) {
-    // ตารางหมากรุกจุดเริ่มต้น/เส้นชัยพาดทั้ง 3 ลู่
-    const rowsAlong = 4;
-    const colsAcross = 12;
-    const rMin = -2.95;
-    const rMax = 2.95;
-    const rStep = (rMax - rMin) / colsAcross;
-    const sStart = startS + tileLen * 0.36;
-    const sSpan = tileLen * 0.28;
-    const sStep = sSpan / rowsAlong;
-
-    for (let r = 0; r < rowsAlong; r += 1) {
-      for (let c = 0; c < colsAcross; c += 1) {
-        const isDark = (r + c) % 2 === 0;
-        addTrackRibbon(
-          parts,
-          sStart + r * sStep,
-          sStart + (r + 1) * sStep,
-          rMin + c * rStep,
-          rMin + (c + 1) * rStep,
-          yDecal,
-          null,
-          1,
-          isDark ? '#1e293b' : '#ffffff',
-          null
-        );
-      }
-    }
-    // แถบแดงขอบเส้นเริ่ม
-    addTrackRibbon(parts, sStart - 0.14, sStart, rMin, rMax, yDecal + 0.002, null, 2, '#ef4444', null);
-    addTrackRibbon(parts, sStart + sSpan, sStart + sSpan + 0.14, rMin, rMax, yDecal + 0.002, null, 2, '#ef4444', null);
-    return;
-  }
-
-  if (tileType === TILE_TYPE.TAILWIND) {
-    // ลูกศรลมส่ง (>> สีขาว-เหลือง) ในแต่ละลู่ทั้ง 3 ลู่
-    for (let lane = 0; lane < GAME_CONFIG.LANE_COUNT; lane += 1) {
-      const rCenter = TRACK_DIMS.LANE_OFFSETS[lane];
-      for (let k = 0; k < 2; k += 1) {
-        const sc = startS + tileLen * (k === 0 ? 0.34 : 0.64);
-        const sBack = sc - 0.42;
-        const sTip = sc + 0.38;
-        const sInner = sc - 0.04;
-        const w = 0.56;
-        const pLeftBack = sampleTrackPoint(sBack, rCenter - w);
-        const pLeftBackInner = sampleTrackPoint(sBack, rCenter - w * 0.48);
-        const pRightBack = sampleTrackPoint(sBack, rCenter + w);
-        const pRightBackInner = sampleTrackPoint(sBack, rCenter + w * 0.48);
-        const pTip = sampleTrackPoint(sTip, rCenter);
-        const pMidInner = sampleTrackPoint(sInner, rCenter);
-        const col = k === 0 ? '#fef08a' : '#ffffff';
-
-        // ปีกซ้ายลูกศร (normal ชี้ขึ้น +Y)
-        parts.push(
-          createColoredQuad(
-            [pLeftBack.x, yDecal, pLeftBack.z],
-            [pLeftBackInner.x, yDecal, pLeftBackInner.z],
-            [pMidInner.x, yDecal, pMidInner.z],
-            [pTip.x, yDecal, pTip.z],
-            col
-          )
-        );
-        // ปีกขวาลูกศร (normal ชี้ขึ้น +Y)
-        parts.push(
-          createColoredQuad(
-            [pMidInner.x, yDecal, pMidInner.z],
-            [pRightBackInner.x, yDecal, pRightBackInner.z],
-            [pRightBack.x, yDecal, pRightBack.z],
-            [pTip.x, yDecal, pTip.z],
-            col
-          )
-        );
-      }
-    }
-    return;
-  }
-
-  if (tileType === TILE_TYPE.MALFUNCTION) {
-    // แถบเตือนขัดข้องสีเข้มสลับส้มบนขอบหัว-ท้ายของช่อง
-    const rMin = -2.92;
-    const rMax = 2.92;
-    for (let k = 0; k < 2; k += 1) {
-      const sa = k === 0 ? startS + 0.25 : endS - 0.65;
-      const sb = sa + 0.4;
-      for (let stripe = 0; stripe < 6; stripe += 1) {
-        const ra = rMin + (stripe * (rMax - rMin)) / 6;
-        const rb = ra + (rMax - rMin) / 12;
-        addTrackRibbon(parts, sa, sb, ra, rb, yDecal, null, 1, '#451a03', null);
-      }
-    }
-    // กากบาท/เครื่องหมายเตือนเล็กตรงกลางแต่ละลู่
-    for (let lane = 0; lane < GAME_CONFIG.LANE_COUNT; lane += 1) {
-      const rCenter = TRACK_DIMS.LANE_OFFSETS[lane];
-      const sc = (startS + endS) * 0.5;
-      addTrackRibbon(parts, sc - 0.28, sc + 0.28, rCenter - 0.14, rCenter + 0.14, yDecal, null, 1, '#fef3c7', null);
-      addTrackRibbon(parts, sc - 0.14, sc + 0.14, rCenter - 0.34, rCenter + 0.34, yDecal, null, 1, '#fef3c7', null);
-    }
-  }
-}
-
-/**
- * สร้างแผ่นรองตัด/พื้นโต๊ะทดลองด้วย CanvasTexture ขนาด Power-Of-Two (512x512) รองรับ WebGL 1
- */
-function createLabMatTexture() {
+export function createCandySkyTexture() {
   const canvas = document.createElement('canvas');
-  canvas.width = 512;
+  canvas.width = 4;
   canvas.height = 512;
   const ctx = canvas.getContext('2d');
-
-  // พื้นแผ่นรองตัดสีฟ้าอมเขียวมินต์สดใส
-  ctx.fillStyle = '#bfe7ee';
-  ctx.fillRect(0, 0, 512, 512);
-
-  // ตารางกริดย่อย
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.38)';
-  ctx.lineWidth = 1;
-  for (let i = 0; i <= 512; i += 16) {
-    ctx.beginPath();
-    ctx.moveTo(i, 0);
-    ctx.lineTo(i, 512);
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.moveTo(0, i);
-    ctx.lineTo(512, i);
-    ctx.stroke();
-  }
-
-  // ตารางกริดหลัก
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.72)';
-  ctx.lineWidth = 2;
-  for (let i = 0; i <= 512; i += 64) {
-    ctx.beginPath();
-    ctx.moveTo(i, 0);
-    ctx.lineTo(i, 512);
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.moveTo(0, i);
-    ctx.lineTo(512, i);
-    ctx.stroke();
-  }
-
-  // กรอบขอบแผ่นรองตัด
-  ctx.strokeStyle = '#3898ab';
-  ctx.lineWidth = 10;
-  ctx.strokeRect(10, 10, 492, 492);
+  const grad = ctx.createLinearGradient(0, 0, 0, 512);
+  grad.addColorStop(0, '#5b7cfa');
+  grad.addColorStop(0.38, '#8fd8ff');
+  grad.addColorStop(0.7, '#ffe3f1');
+  grad.addColorStop(1, '#fff3c9');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 4, 512);
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 1;
   return tex;
 }
 
 /**
- * สร้างป้ายกลางสนาม (512x256 POT) แสดงชื่อเกมและทิศทางการวิ่งแบบแบนสนิทไม่บังลู่
+ * สร้างดาวทอง 3 มิติเหนือปราสาทเส้นชัย (อ้างอิง mockup.js)
  */
-function createCenterLogoTexture() {
-  const canvas = document.createElement('canvas');
-  canvas.width = 512;
-  canvas.height = 256;
-  const ctx = canvas.getContext('2d');
+function buildFinishStarMesh() {
+  const sh = new THREE.Shape();
+  for (let i = 0; i < 10; i += 1) {
+    const a = (i * Math.PI) / 5 + Math.PI / 2;
+    const r = i % 2 === 1 ? 0.45 : 1.0;
+    if (i === 0) sh.moveTo(Math.cos(a) * r, Math.sin(a) * r);
+    else sh.lineTo(Math.cos(a) * r, Math.sin(a) * r);
+  }
+  sh.closePath();
 
-  // แผ่นวงจรสีกรมท่าสดใส
-  ctx.fillStyle = '#1e3a5f';
-  ctx.fillRect(0, 0, 512, 256);
+  const geom = new THREE.ExtrudeGeometry(sh, {
+    depth: 0.3,
+    bevelSize: 0.09,
+    bevelThickness: 0.1,
+    bevelSegments: 2,
+  });
+  geom.center();
 
-  // ลายเส้นวงจรไฟฟ้าประดับ
-  ctx.strokeStyle = '#38bdf8';
-  ctx.lineWidth = 4;
-  ctx.strokeRect(12, 12, 488, 232);
+  const mat = new THREE.MeshPhongMaterial({
+    color: 0xffd21f,
+    emissive: 0x8a5500,
+    shininess: 90,
+  });
+  const mesh = new THREE.Mesh(geom, mat);
+  mesh.name = 'FinishStar';
+  return mesh;
+}
 
-  ctx.strokeStyle = 'rgba(56, 189, 248, 0.35)';
-  ctx.lineWidth = 3;
-  const lines = [
-    [30, 50, 100, 50, 120, 70],
-    [482, 50, 412, 50, 392, 70],
-    [30, 206, 110, 206, 130, 186],
-    [482, 206, 402, 206, 382, 186],
-  ];
-  for (let i = 0; i < lines.length; i += 1) {
-    const l = lines[i];
-    ctx.beginPath();
-    ctx.moveTo(l[0], l[1]);
-    ctx.lineTo(l[2], l[3]);
-    ctx.lineTo(l[4], l[5]);
-    ctx.stroke();
+/**
+ * สร้างป้ายหน้าช่องทั้ง 32 ช่อง + ป้ายจุดเริ่ม รวมใน Texture Atlas เดียว (1024×1024 POT = 1 Draw Call!)
+ */
+function drawVectorStar(ctx, cx, cy, outerR, innerR) {
+  ctx.beginPath();
+  for (let i = 0; i < 10; i += 1) {
+    const a = (i * Math.PI) / 5 - Math.PI / 2;
+    const r = i % 2 === 0 ? outerR : innerR;
+    const px = cx + Math.cos(a) * r;
+    const py = cy + Math.sin(a) * r;
+    if (i === 0) ctx.moveTo(px, py);
+    else ctx.lineTo(px, py);
+  }
+  ctx.closePath();
+}
+
+function drawTileLabelsCanvas(ctx, width, height) {
+  const cols = 6;
+  const cellW = 170;
+  const cellH = 170;
+  ctx.clearRect(0, 0, width, height);
+
+  // วาดหน้าช่อง 1..32 ในตาราง 6×6 สี่เหลี่ยมจัตุรัส ด้วยฟอนต์ Mitr อ่านชัด
+  for (let i = 0; i < GAME_CONFIG.BOARD_TILES; i += 1) {
+    const n = i + 1;
+    const c = i % cols;
+    const r = Math.floor(i / cols);
+    const cx = c * cellW + cellW * 0.5;
+    const cy = r * cellH;
+    const type = getTileTypeByNumber(n);
+    const isWind = type === TILE_TYPE.TAILWIND;
+    const isBug = type === TILE_TYPE.BUG;
+    const isFinish = type === TILE_TYPE.FINISH;
+
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.lineJoin = 'round';
+
+    if (isFinish) {
+      drawVectorStar(ctx, cx, cy + 56, 36, 16);
+      ctx.lineWidth = 10;
+      ctx.strokeStyle = 'rgba(72, 26, 86, 0.78)';
+      ctx.stroke();
+      ctx.fillStyle = '#fff9c4';
+      ctx.fill();
+
+      ctx.font = '700 30px Mitr, "Leelawadee UI", Tahoma, sans-serif';
+      ctx.lineWidth = 8;
+      ctx.strokeStyle = 'rgba(72, 26, 86, 0.82)';
+      ctx.strokeText('เส้นชัย 32', cx, cy + 124);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillText('เส้นชัย 32', cx, cy + 124);
+    } else if (isWind || isBug) {
+      ctx.font = '700 66px Mitr, "Leelawadee UI", Arial, sans-serif';
+      ctx.lineWidth = 12;
+      ctx.strokeStyle = 'rgba(72, 26, 86, 0.8)';
+      ctx.strokeText(String(n), cx, cy + 60);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillText(String(n), cx, cy + 60);
+
+      ctx.font = '600 28px Mitr, "Leelawadee UI", Tahoma, sans-serif';
+      ctx.lineWidth = 8;
+      const subText = isWind ? 'ลมส่ง +2' : 'บั๊ก -1';
+      ctx.strokeText(subText, cx, cy + 124);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillText(subText, cx, cy + 124);
+    } else {
+      ctx.font = '700 78px Mitr, "Leelawadee UI", Arial, sans-serif';
+      ctx.lineWidth = 13;
+      ctx.strokeStyle = 'rgba(72, 26, 86, 0.76)';
+      ctx.strokeText(String(n), cx, cy + 88);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillText(String(n), cx, cy + 88);
+    }
   }
 
+  // วาดป้าย "เริ่ม" ในเซลล์ index 32
+  const startCellIdx = GAME_CONFIG.BOARD_TILES;
+  const sc = startCellIdx % cols;
+  const sr = Math.floor(startCellIdx / cols);
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-
-  ctx.fillStyle = '#fde047';
-  ctx.font = 'bold 42px Kanit, "Leelawadee UI", Tahoma, sans-serif';
-  ctx.fillText('ROBO-LOOP', 256, 86);
-
-  ctx.fillStyle = '#38bdf8';
-  ctx.font = 'bold 28px Kanit, "Leelawadee UI", Tahoma, sans-serif';
-  ctx.fillText('SPEEDWAY', 256, 128);
-
-  ctx.fillStyle = '#e0f2fe';
-  ctx.font = '600 22px Kanit, "Leelawadee UI", Tahoma, sans-serif';
-  ctx.fillText('สนามหุ่นยนต์วิทยาการคำนวณ  •  วิ่งทวนเข็มนาฬิกา ↺', 256, 182);
-
-  // แถบอธิบายสัญลักษณ์สั้น ๆ
-  ctx.fillStyle = '#22d3ee';
-  ctx.font = 'bold 18px Kanit, "Leelawadee UI", Tahoma, sans-serif';
-  ctx.fillText('ช่อง 3, 9 ลมส่ง (+2)', 150, 218);
-
-  ctx.fillStyle = '#fb923c';
-  ctx.fillText('ช่อง 5, 11 ขัดข้อง (-1)', 362, 218);
-
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
+  ctx.lineJoin = 'round';
+  ctx.font = '700 50px Mitr, "Leelawadee UI", Tahoma, sans-serif';
+  ctx.lineWidth = 11;
+  ctx.strokeStyle = 'rgba(54, 24, 96, 0.84)';
+  ctx.strokeText('เริ่ม', sc * cellW + cellW * 0.5, sr * cellH + cellH * 0.5);
+  ctx.fillStyle = '#ffffff';
+  ctx.fillText('เริ่ม', sc * cellW + cellW * 0.5, sr * cellH + cellH * 0.5);
 }
 
-/**
- * สร้างแผ่นป้ายหมายเลขช่อง 1–12 ด้วย Texture Atlas เดียว (1024x512 POT -> 1 draw call สำหรับทั้ง 12 ป้าย)
- */
-function buildTilePlaquesMesh() {
-  const cols = 4;
-  const rows = 3;
-  const cellW = 256;
+function buildTileLabelsAtlasMesh() {
+  const cols = 6;
+  const cellW = 170;
   const cellH = 170;
 
   const canvas = document.createElement('canvas');
   canvas.width = 1024;
-  canvas.height = 512;
+  canvas.height = 1024;
   const ctx = canvas.getContext('2d');
-  ctx.clearRect(0, 0, canvas.width, canvas.height);
-
-  for (let tileNum = 1; tileNum <= 12; tileNum += 1) {
-    const idx = tileNum - 1;
-    const c = idx % cols;
-    const r = Math.floor(idx / cols);
-    const x0 = c * cellW;
-    const y0 = r * cellH;
-    const type = getTileTypeByNumber(tileNum);
-
-    let bg = '#ffffff';
-    let border = '#334155';
-    let textColor = '#0f172a';
-    let subText = 'ช่องปกติ';
-
-    if (type === TILE_TYPE.START) {
-      bg = '#ef4444';
-      border = '#7f1d1d';
-      textColor = '#ffffff';
-      subText = 'เริ่ม / เส้นชัย';
-    } else if (type === TILE_TYPE.TAILWIND) {
-      bg = '#06b6d4';
-      border = '#155e75';
-      textColor = '#ffffff';
-      subText = 'ลมส่ง +2';
-    } else if (type === TILE_TYPE.MALFUNCTION) {
-      bg = '#f97316';
-      border = '#7c2d12';
-      textColor = '#ffffff';
-      subText = 'ขัดข้อง -1';
-    }
-
-    // วาดป้ายขอบมน (ไม่พึ่ง ctx.roundRect เพื่อความเข้ากันได้สูงสุด)
-    const pad = 12;
-    const x = x0 + pad;
-    const y = y0 + pad;
-    const w = cellW - pad * 2;
-    const h = cellH - pad * 2;
-    const rad = 24;
-    ctx.fillStyle = bg;
-    ctx.strokeStyle = border;
-    ctx.lineWidth = 10;
-    ctx.beginPath();
-    ctx.moveTo(x + rad, y);
-    ctx.lineTo(x + w - rad, y);
-    ctx.quadraticCurveTo(x + w, y, x + w, y + rad);
-    ctx.lineTo(x + w, y + h - rad);
-    ctx.quadraticCurveTo(x + w, y + h, x + w - rad, y + h);
-    ctx.lineTo(x + rad, y + h);
-    ctx.quadraticCurveTo(x, y + h, x, y + h - rad);
-    ctx.lineTo(x, y + rad);
-    ctx.quadraticCurveTo(x, y, x + rad, y);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillStyle = textColor;
-    ctx.font = '700 68px Kanit, "Leelawadee UI", Tahoma, sans-serif';
-    ctx.fillText(String(tileNum), x0 + cellW * 0.5, y0 + cellH * 0.38);
-
-    ctx.font = '700 32px Kanit, "Leelawadee UI", Tahoma, sans-serif';
-    ctx.fillText(subText, x0 + cellW * 0.5, y0 + cellH * 0.77);
-  }
+  drawTileLabelsCanvas(ctx, canvas.width, canvas.height);
 
   const atlasTex = new THREE.CanvasTexture(canvas);
   atlasTex.colorSpace = THREE.SRGBColorSpace;
   atlasTex.flipY = false;
 
-  // รวมแผ่นสี่เหลี่ยม 12 ป้ายไว้ใน BufferGeometry เดียว
+  if (typeof document !== 'undefined' && document.fonts && document.fonts.ready) {
+    document.fonts.ready
+      .then(() => {
+        drawTileLabelsCanvas(ctx, canvas.width, canvas.height);
+        atlasTex.needsUpdate = true;
+      })
+      .catch(() => {});
+  }
+
+  const startCellIdx = GAME_CONFIG.BOARD_TILES;
+  const sc = startCellIdx % cols;
+  const sr = Math.floor(startCellIdx / cols);
+
   const positions = [];
   const normals = [];
   const uvs = [];
 
-  const plaqueW = 2.35;
-  const plaqueH = 1.48;
+  function pushFaceQuad(wx, wy, wz, w, d, colIdx, rowIdx) {
+    const hw = w * 0.5;
+    const hd = d * 0.5;
+    const u0 = (colIdx * cellW + 3) / canvas.width;
+    const u1 = ((colIdx + 1) * cellW - 3) / canvas.width;
+    const v0 = (rowIdx * cellH + 3) / canvas.height;
+    const v1 = ((rowIdx + 1) * cellH - 3) / canvas.height;
 
-  for (let tileNum = 1; tileNum <= 12; tileNum += 1) {
-    const centerS = getTileCenterS(tileNum);
-    // วางป้ายไว้นอกขอบสนาม (radialOffset = +4.42) พ้นขอบราง (+3.28) ทุกรอบด้านไม่ตัดขอบและไม่บังลู่
-    const pt = sampleTrackPoint(centerS, 4.42);
+    const tl = [wx - hw, wy, wz - hd];
+    const bl = [wx - hw, wy, wz + hd];
+    const br = [wx + hw, wy, wz + hd];
+    const tr = [wx + hw, wy, wz - hd];
 
-    // วางป้ายเอียงหันหากล้องเล็กน้อยแต่เตี้ยมาก และลอยเหนือขอบรางด้านหลัง
-    const halfW = plaqueW * 0.5;
-    const halfH = plaqueH * 0.5;
-    const yFront = 0.24;
-    const yBack = 0.52;
-
-    // จุด 4 มุม (บนซ้าย, บนขวา, ล่างขวา, ล่างซ้าย)
-    const tl = [pt.x - halfW, yBack, pt.z - halfH];
-    const tr = [pt.x + halfW, yBack, pt.z - halfH];
-    const br = [pt.x + halfW, yFront, pt.z + halfH];
-    const bl = [pt.x - halfW, yFront, pt.z + halfH];
-
-    const idx = tileNum - 1;
-    const c = idx % cols;
-    const r = Math.floor(idx / cols);
-    const u0 = (c * cellW + 4) / canvas.width;
-    const u1 = ((c + 1) * cellW - 4) / canvas.width;
-    const v0 = (r * cellH + 4) / canvas.height;
-    const v1 = ((r + 1) * cellH - 4) / canvas.height;
-
-    // สามเหลี่ยม 1: tl, bl, br | สามเหลี่ยม 2: tl, br, tr (winding ชี้ขึ้น +Y)
     const verts = [tl, bl, br, tl, br, tr];
-    const uvCoords = [
+    const coords = [
       [u0, v0],
       [u0, v1],
       [u1, v1],
@@ -423,13 +250,19 @@ function buildTilePlaquesMesh() {
       [u1, v1],
       [u1, v0],
     ];
-
-    for (let i = 0; i < 6; i += 1) {
-      positions.push(verts[i][0], verts[i][1], verts[i][2]);
-      normals.push(0, 0.99, 0.12);
-      uvs.push(uvCoords[i][0], uvCoords[i][1]);
+    for (let k = 0; k < 6; k += 1) {
+      positions.push(verts[k][0], verts[k][1], verts[k][2]);
+      normals.push(0, 1, 0);
+      uvs.push(coords[k][0], coords[k][1]);
     }
   }
+
+  for (let i = 0; i < SNAKE_TILES.length; i += 1) {
+    const tile = SNAKE_TILES[i];
+    pushFaceQuad(tile.x, BOARD_DIMS.TILE_TOP_Y + 0.01, tile.z, 2.02, 1.84, i % cols, Math.floor(i / cols));
+  }
+  // ป้าย "เริ่ม" บนแท่นจุดเริ่มต้น
+  pushFaceQuad(BOARD_DIMS.START_PAD_X, BOARD_DIMS.TILE_TOP_Y + 0.01, BOARD_DIMS.START_PAD_Z, 1.85, 1.65, sc, sr);
 
   const geom = new THREE.BufferGeometry();
   geom.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
@@ -440,293 +273,274 @@ function buildTilePlaquesMesh() {
   const mat = new THREE.MeshBasicMaterial({
     map: atlasTex,
     transparent: true,
-    alphaTest: 0.2,
+    alphaTest: 0.05,
+    depthWrite: false,
   });
 
   const mesh = new THREE.Mesh(geom, mat);
-  mesh.name = 'TilePlaques';
+  mesh.name = 'SnakeTileLabelsAtlas';
   return mesh;
 }
 
 /**
- * สร้างโต๊ะทดลองและอุปกรณ์ตกแต่งเตี้ย ๆ รอบนอก (ไม่บังลู่) รวมเป็น 1 Mesh
- */
-function buildLabWorkbenchMesh() {
-  const parts = [];
-
-  // ท็อปโต๊ะไม้สีอบอุ่น
-  parts.push(
-    prepareColoredGeometry(
-      new THREE.BoxGeometry(48, 1.4, 31),
-      '#eccda5',
-      makeTransform(0, -0.74, 0)
-    )
-  );
-  // ขอบไม้ด้านหน้า-ด้านข้าง
-  parts.push(
-    prepareColoredGeometry(
-      new THREE.BoxGeometry(48.6, 0.55, 0.6),
-      '#c59363',
-      makeTransform(0, -0.28, 15.5)
-    )
-  );
-  parts.push(
-    prepareColoredGeometry(
-      new THREE.BoxGeometry(48.6, 0.55, 0.6),
-      '#c59363',
-      makeTransform(0, -0.28, -15.5)
-    )
-  );
-
-  // แผ่นฐานกลางสนาม (เกาะกลาง) เตี้ยไม่เกิน 0.22 เพื่อไม่บังลู่ด้านหลัง
-  parts.push(
-    prepareColoredGeometry(
-      new THREE.BoxGeometry(13.2, 0.16, 6.8),
-      '#284b63',
-      makeTransform(0, 0.08, 0)
-    )
-  );
-  // หมุดยึด 4 มุมบนเกาะกลาง
-  const boltPos = [
-    [-6.1, -2.9],
-    [6.1, -2.9],
-    [-6.1, 2.9],
-    [6.1, 2.9],
-  ];
-  for (let i = 0; i < boltPos.length; i += 1) {
-    parts.push(
-      prepareColoredGeometry(
-        new THREE.CylinderGeometry(0.28, 0.28, 0.22, 6),
-        '#fbbf24',
-        makeTransform(boltPos[i][0], 0.11, boltPos[i][1])
-      )
-    );
-  }
-
-  // ไม้บรรทัดสีเหลืองวางแบนริมขอบโต๊ะด้านหน้า (height 0.10, นอกสนาม)
-  parts.push(
-    prepareColoredGeometry(
-      new THREE.BoxGeometry(16, 0.1, 1.05),
-      '#facc15',
-      makeTransform(0, 0.05, 13.6)
-    )
-  );
-  for (let x = -7; x <= 7; x += 1) {
-    parts.push(
-      prepareColoredGeometry(
-        new THREE.BoxGeometry(0.08, 0.12, x % 2 === 0 ? 0.45 : 0.28),
-        '#713f12',
-        makeTransform(x, 0.06, 13.32)
-      )
-    );
-  }
-
-  // บล็อกของเล่น/แบตเตอรี่ทดลองเตี้ย ๆ มุมโต๊ะ 4 มุม (ไกลจากสนาม, height <= 0.6)
-  // มุมซ้ายล่าง: กล่องแบตเตอรี่ AA ของเล่นวางนอน
-  parts.push(
-    prepareColoredGeometry(
-      new THREE.CylinderGeometry(0.45, 0.45, 2.4, 10),
-      '#3b82f6',
-      makeTransform(-18.6, 0.45, 11.4, 0, 0.2, Math.PI * 0.5)
-    )
-  );
-  parts.push(
-    prepareColoredGeometry(
-      new THREE.CylinderGeometry(0.46, 0.46, 0.55, 10),
-      '#f59e0b',
-      makeTransform(-17.5, 0.45, 11.18, 0, 0.2, Math.PI * 0.5)
-    )
-  );
-
-  // มุมขวาล่าง: ดินสอไม้สีสดวางนอน
-  parts.push(
-    prepareColoredGeometry(
-      new THREE.CylinderGeometry(0.22, 0.22, 5.2, 6),
-      '#fb7185',
-      makeTransform(17.5, 0.22, 12.2, 0, -0.35, Math.PI * 0.5)
-    )
-  );
-  parts.push(
-    prepareColoredGeometry(
-      new THREE.ConeGeometry(0.22, 0.75, 6),
-      '#fde68a',
-      makeTransform(14.8, 0.22, 11.2, 0, -0.35, Math.PI * 0.5)
-    )
-  );
-
-  // มุมซ้ายบน: เฟืองของเล่นวางแบน + บล็อกตัวต่อสีสด
-  const gearCorners = [
-    [-19.2, -10.8, '#22c55e'],
-    [-16.8, -12.1, '#a855f7'],
-    [18.8, -11.2, '#f97316'],
-    [16.2, -12.4, '#06b6d4'],
-  ];
-  for (let i = 0; i < gearCorners.length; i += 1) {
-    const gc = gearCorners[i];
-    parts.push(
-      prepareColoredGeometry(
-        new THREE.CylinderGeometry(1.05, 1.05, 0.26, 8),
-        gc[2],
-        makeTransform(gc[0], 0.13, gc[1])
-      )
-    );
-    parts.push(
-      prepareColoredGeometry(
-        new THREE.CylinderGeometry(0.36, 0.36, 0.3, 8),
-        '#ffffff',
-        makeTransform(gc[0], 0.15, gc[1])
-      )
-    );
-  }
-
-  // โน้ตสีพาสเทลแปะมุมโต๊ะ
-  parts.push(
-    prepareColoredGeometry(
-      new THREE.BoxGeometry(3.2, 0.04, 3.0),
-      '#fef08a',
-      makeTransform(-19.5, 0.02, 5.8, 0, 0.14, 0)
-    )
-  );
-  parts.push(
-    prepareColoredGeometry(
-      new THREE.BoxGeometry(3.0, 0.04, 2.8),
-      '#fbcfe8',
-      makeTransform(19.6, 0.02, 5.2, 0, -0.18, 0)
-    )
-  );
-
-  const merged = mergeColoredGeometries(parts);
-  const mat = new THREE.MeshLambertMaterial({ vertexColors: true });
-  const mesh = new THREE.Mesh(merged, mat);
-  mesh.name = 'LabWorkbench';
-  return mesh;
-}
-
-/**
- * สร้างโครงสนาม 12 ช่อง 3 ลู่ + ขอบสนาม + เส้นแบ่งลู่ + ลวดลายช่องพิเศษ รวมเป็น 1 Mesh
- */
-function buildSpeedwayTrackMesh() {
-  const parts = [];
-  const yTop = TRACK_DIMS.TRACK_TOP_Y;
-
-  // ฐานสนามหนานุ่มแบบรางของเล่น (rOff จาก -3.28 ถึง +3.28)
-  addTrackRibbon(parts, 0, TRACK_PERIMETER, -3.28, 3.28, yTop - 0.015, 0, 72, '#334155', '#1e293b');
-
-  // ขอบรางด้านในและด้านนอกแบบเตี้ย (สูงจากพื้นรางแค่ 0.06 หน่วย ไม่บังตัวละคร)
-  const curbSegs = 48;
-  const curbStep = TRACK_PERIMETER / curbSegs;
-  for (let i = 0; i < curbSegs; i += 1) {
-    const col = i % 2 === 0 ? '#ef4444' : '#ffffff';
-    addTrackRibbon(parts, i * curbStep, (i + 1) * curbStep, 3.02, 3.26, yTop + 0.06, yTop - 0.01, 1, col, col);
-    addTrackRibbon(parts, i * curbStep, (i + 1) * curbStep, -3.26, -3.02, yTop + 0.06, yTop - 0.01, 1, col, col);
-  }
-
-  // สร้างพื้นช่องทั้ง 12 ช่อง × 3 ลู่
-  for (let tileNum = 1; tileNum <= GAME_CONFIG.TILES_PER_LAP; tileNum += 1) {
-    const range = getTileSRange(tileNum);
-    const tileType = getTileTypeByNumber(tileNum);
-    const isEven = tileNum % 2 === 0;
-
-    for (let lane = 0; lane < GAME_CONFIG.LANE_COUNT; lane += 1) {
-      const rCenter = TRACK_DIMS.LANE_OFFSETS[lane];
-      const r0 = rCenter - 0.94;
-      const r1 = rCenter + 0.94;
-
-      let tileColor = isEven ? LANE_COLORS_EVEN[lane] : LANE_COLORS_ODD[lane];
-      if (tileType === TILE_TYPE.TAILWIND) {
-        tileColor = lane === 1 ? '#06b6d4' : '#22d3ee';
-      } else if (tileType === TILE_TYPE.MALFUNCTION) {
-        tileColor = lane === 1 ? '#f97316' : '#fb923c';
-      } else if (tileType === TILE_TYPE.START) {
-        tileColor = '#f8fafc';
-      }
-
-      addTrackRibbon(
-        parts,
-        range.startS + 0.05,
-        range.endS - 0.05,
-        r0,
-        r1,
-        yTop,
-        null,
-        7,
-        tileColor,
-        null
-      );
-    }
-
-    // เส้นแบ่งขอบช่องระหว่างแต่ละช่อง
-    addTrackRibbon(
-      parts,
-      range.startS - 0.05,
-      range.startS + 0.05,
-      -3.0,
-      3.0,
-      yTop + 0.004,
-      null,
-      1,
-      '#475569',
-      null
-    );
-
-    // ลวดลายเฉพาะของช่องพิเศษ (ช่อง 12, 3, 9, 5, 11)
-    if (tileType !== TILE_TYPE.NORMAL) {
-      addSpecialTileDecals(parts, tileNum, tileType, range.startS, range.endS);
-    }
-  }
-
-  // เส้นแบ่งลู่ทั้ง 2 เส้น (ระหว่างลู่ 0-1 ที่ r = -1.0 และลู่ 1-2 ที่ r = +1.0)
-  const dashCount = 72;
-  const dashLen = TRACK_PERIMETER / dashCount;
-  for (let i = 0; i < dashCount; i += 1) {
-    if (i % 2 === 0) {
-      addTrackRibbon(parts, i * dashLen, (i + 0.55) * dashLen, -1.04, -0.96, yTop + 0.005, null, 1, '#64748b', null);
-      addTrackRibbon(parts, i * dashLen, (i + 0.55) * dashLen, 0.96, 1.04, yTop + 0.005, null, 1, '#64748b', null);
-    }
-  }
-
-  const merged = mergeColoredGeometries(parts);
-  const mat = new THREE.MeshLambertMaterial({ vertexColors: true });
-  const mesh = new THREE.Mesh(merged, mat);
-  mesh.name = 'SpeedwayTrack';
-  return mesh;
-}
-
-/**
- * สร้างกลุ่มฉากสนามทั้งหมด (ใช้เพียง 5 Draw Calls!)
+ * สร้างฉากเกาะลูกกวาด 32 ช่องแบบทางงู + ปราสาทเส้นชัย + ตกแต่ง
+ * คืน { group, animatedProps: { finishStar, balloons, clouds } }
  */
 export function buildBoardGroup() {
+  let seed = 11;
+  const rnd = () => {
+    seed = (seed * 16807) % 2147483647;
+    return seed / 2147483647;
+  };
+
+  const S1 = new THREE.SphereGeometry(1, 14, 10);
+  const S2 = new THREE.SphereGeometry(1, 8, 6);
+  const S3 = new THREE.OctahedronGeometry(1, 1);
+  const CY = new THREE.CylinderGeometry(1, 1, 1, 12);
+  const CN = new THREE.ConeGeometry(1, 1, 12);
+  const BX = new THREE.BoxGeometry(1, 1, 1);
+  const IC = new THREE.IcosahedronGeometry(1, 1);
+  const MUSH_CAP = new THREE.SphereGeometry(1, 12, 6, 0, Math.PI * 2, 0, Math.PI * 0.5);
+  const LOLLY_SWIRL = new THREE.TorusGeometry(0.32, 0.07, 6, 16);
+
+  const staticParts = [];
+
+  // 1) เกาะลูกกวาด 3 ชั้น (RoundedBoxGeometry ความละเอียดประหยัด triangles)
+  const addIsland = (w, h, d, r, col, y) => {
+    const g = new RoundedBoxGeometry(w, h, d, 2, r);
+    staticParts.push(candyPart(g, col, 0, y, 0));
+    g.dispose();
+  };
+  addIsland(30.4, 1.2, 22.4, 0.6, 0x93e06f, -0.8);
+  addIsland(29.2, 1.1, 21.2, 0.5, 0xffc58a, -1.8);
+  addIsland(25.2, 1.8, 17.2, 0.8, 0xd98a6a, -3.1);
+
+  // 2) พื้นทางเดินสีครีมเชื่อมต่อ 4 แถวและโค้งรูปตัวยู 3 โค้ง
+  const roadGeom = new RoundedBoxGeometry(20.8, 0.2, 2.5, 2, 0.09);
+  for (let r = 0; r < BOARD_DIMS.ROWS; r += 1) {
+    staticParts.push(candyPart(roadGeom, 0xfff0c4, 0, -0.1, BOARD_DIMS.ROW_Z[r]));
+  }
+  roadGeom.dispose();
+
+  for (let r = 0; r < BOARD_DIMS.ROWS - 1; r += 1) {
+    const cx = (r % 2 === 1 ? -1 : 1) * 10.2;
+    const cz = (BOARD_DIMS.ROW_Z[r] + BOARD_DIMS.ROW_Z[r + 1]) * 0.5;
+    for (let k = 0; k <= 12; k += 1) {
+      const a = -Math.PI * 0.5 + (k * Math.PI) / 12;
+      const side = r % 2 === 1 ? -1 : 1;
+      staticParts.push(
+        candyPart(
+          CY,
+          0xfff0c4,
+          cx + side * Math.cos(a) * 2.05,
+          -0.1,
+          cz - Math.sin(a) * 2.05,
+          1.25,
+          0.19 + k * 0.0004,
+          1.25
+        )
+      );
+    }
+  }
+
+  // 3) ช่องเดินทั้ง 32 ช่อง (ช่องลมส่ง 6,13,20,27 สีฟ้า | ช่องบั๊ก 10,17,24,30 สีแดงส้ม | ช่อง 32 สีทอง)
+  const tileGeom = new RoundedBoxGeometry(BOARD_DIMS.TILE_W, 0.42, BOARD_DIMS.TILE_D, 2, 0.2);
+  for (let i = 0; i < SNAKE_TILES.length; i += 1) {
+    const tile = SNAKE_TILES[i];
+    const type = getTileTypeByNumber(tile.tileNumber);
+    let col = TILE_PALETTE[i % TILE_PALETTE.length];
+    if (type === TILE_TYPE.FINISH) col = 0xffd21f;
+    else if (type === TILE_TYPE.TAILWIND) col = 0x18c8e8;
+    else if (type === TILE_TYPE.BUG) col = 0xf4513c;
+    staticParts.push(candyPart(tileGeom, col, tile.x, 0.12, tile.z));
+  }
+  tileGeom.dispose();
+
+  // 4) แท่นจุดเริ่มต้น (ช่อง 0) ด้านซ้ายของช่อง 1 + ลานหญ้าหน้าแถวสำหรับยืนรอ 20-30 ตัว
+  staticParts.push(
+    candyPart(CY, 0x7b5cff, BOARD_DIMS.START_PAD_X, 0.12, BOARD_DIMS.START_PAD_Z, 1.25, 0.42, 1.25)
+  );
+  // แผ่นรองจาง ๆ หน้าแถวแรกให้ดูเหมือนจุดปล่อยตัวเป็นระเบียบ
+  const startStripGeom = new RoundedBoxGeometry(24.6, 0.14, 2.35, 2, 0.2);
+  staticParts.push(candyPart(startStripGeom, 0xb8f09c, 0, -0.1, 8.7));
+  startStripGeom.dispose();
+
+  // 5) ปราสาทเส้นชัยที่ช่อง 32
+  const finTile = SNAKE_TILES[SNAKE_TILES.length - 1];
+  const fx = finTile.x;
+  const fz = finTile.z;
+  for (const s of [-1, 1]) {
+    staticParts.push(
+      candyPart(CY, 0xfff4fb, fx + s * 1.5, 1.6, fz - 1.4, 0.55, 3.2, 0.55),
+      candyPart(CN, 0xff5c8a, fx + s * 1.5, 3.8, fz - 1.4, 0.8, 1.3, 0.8),
+      candyPart(S3, 0xffd93b, fx + s * 1.5, 4.55, fz - 1.4, 0.18, 0.18, 0.18)
+    );
+  }
+  staticParts.push(
+    candyPart(BX, 0xffe9f4, fx, 1.0, fz - 1.5, 2.4, 2.0, 0.6),
+    candyPart(CY, 0x8a5ad6, fx, 0.55, fz - 1.18, 0.5, 1.1, 0.1)
+  );
+
+  // 6) ของตกแต่งโลกลูกกวาดแยกไว้ใน decorParts เพื่อให้ปิดได้เมื่อระบบลดคุณภาพถึงขั้นที่ 2
+  const decorParts = [];
+  const addTree = (x, z, k, col) => {
+    decorParts.push(
+      candyPart(CY, 0xa8653f, x, 0.45 * k, z, 0.17 * k, 1.0 * k, 0.17 * k),
+      candyPart(S2, col, x, 1.35 * k, z, 0.78 * k, 0.72 * k, 0.78 * k),
+      candyPart(S2, col, x + 0.4 * k, 1.0 * k, z + 0.15, 0.45 * k, 0.42 * k, 0.45 * k),
+      candyPart(S2, col, x - 0.38 * k, 1.05 * k, z + 0.1, 0.45 * k, 0.45 * k, 0.45 * k)
+    );
+  };
+  const addMushroom = (x, z, k) => {
+    decorParts.push(
+      candyPart(CY, 0xfff1da, x, 0.25 * k, z, 0.18 * k, 0.55 * k, 0.18 * k),
+      candyPart(MUSH_CAP, 0xff5470, x, 0.45 * k, z, 0.55 * k, 0.45 * k, 0.55 * k)
+    );
+    for (let j = 0; j < 5; j += 1) {
+      const a = j * 1.26;
+      decorParts.push(
+        candyPart(
+          S3,
+          0xffffff,
+          x + Math.cos(a) * 0.34 * k,
+          0.76 * k,
+          z + Math.sin(a) * 0.34 * k,
+          0.09 * k,
+          0.05 * k,
+          0.09 * k
+        )
+      );
+    }
+  };
+  const addLollipop = (x, z, k, col) => {
+    decorParts.push(
+      candyPart(CY, 0xffffff, x, 0.8 * k, z, 0.07 * k, 1.7 * k, 0.07 * k),
+      candyPart(S1, col, x, 1.9 * k, z, 0.55 * k, 0.55 * k, 0.2 * k),
+      candyPart(LOLLY_SWIRL, 0xffffff, x, 1.9 * k, z + 0.17 * k, k, k, k)
+    );
+  };
+
+  for (let x = -13.4; x < 14; x += 2.5) {
+    addTree(x + rnd(), -9.5 - rnd(), 0.9 + rnd() * 0.45, TREE_COLORS[Math.floor(rnd() * 5)]);
+  }
+  const sideZs = [-6, -1.5, 3, 7.5];
+  for (let i = 0; i < sideZs.length; i += 1) {
+    const z = sideZs[i];
+    for (const s of [-1, 1]) {
+      const x = s * (13.7 + rnd() * 0.4);
+      if ((z + s * 7) % 2 > 0) {
+        addTree(x, z + rnd(), 0.75 + rnd() * 0.3, TREE_COLORS[Math.floor(rnd() * 5)]);
+      } else {
+        addLollipop(x, z, 0.9, TILE_PALETTE[Math.floor(rnd() * 5)]);
+      }
+    }
+  }
+  const mushList = [
+    [-13.4, 9.6, 0.95],
+    [13.4, 9.5, 1.0],
+    [-13.0, 0.2, 0.8],
+    [13.0, -4.0, 0.85],
+  ];
+  for (let i = 0; i < mushList.length; i += 1) {
+    addMushroom(mushList[i][0], mushList[i][1], mushList[i][2]);
+  }
+  for (let i = 0; i < 110; i += 1) {
+    const x = -14 + rnd() * 28;
+    const z = rnd() < 0.35 ? 10.1 + rnd() * 0.7 : -9.8 + rnd() * 1.4;
+    decorParts.push(candyPart(S3, FLOWER_COLORS[i % 4], x, -0.1, z, 0.15, 0.11, 0.15));
+  }
+
+  const sharedVC = new THREE.MeshLambertMaterial({ vertexColors: true });
+  const staticBoardMesh = new THREE.Mesh(mergeColoredGeometries(staticParts), sharedVC);
+  staticBoardMesh.name = 'CandySnakeIsland';
+
+  const staticDecorMesh = new THREE.Mesh(mergeColoredGeometries(decorParts), sharedVC);
+  staticDecorMesh.name = 'CandyWorldDecorations';
+
+  // 7) ลูกโป่งส่ายได้ และเมฆลอยได้
+  const balloons = [];
+  const balloonSpecs = [
+    [-13.2, 5.6, -7.2, 0xff5c8a],
+    [-12.0, 6.5, -8.2, 0xffd93b],
+    [-4.0, 6.0, -11.0, 0x35b8ff],
+    [4.0, 6.4, -11.0, 0xb57bff],
+  ];
+  for (let i = 0; i < balloonSpecs.length; i += 1) {
+    const b = balloonSpecs[i];
+    const bParts = [
+      candyPart(S1, b[3], 0, 0, 0, 0.8, 1.0, 0.8),
+      candyPart(CY, 0xffffff, 0, -2.0, 0, 0.025, 2.2, 0.025),
+    ];
+    const bMesh = new THREE.Mesh(mergeColoredGeometries(bParts), sharedVC);
+    bMesh.position.set(b[0], b[1], b[2]);
+    bMesh.userData.basePos = { x: b[0], y: b[1], z: b[2], phase: i * 1.35 };
+    balloons.push(bMesh);
+  }
+
+  const clouds = [];
+  const cloudCount = 6;
+  for (let i = 0; i < cloudCount; i += 1) {
+    const cx = -21 + i * (42 / (cloudCount - 1)) + rnd() * 2;
+    const cy = 1.6 + rnd() * 1.8;
+    const cz = -16.5 - rnd() * 1.5;
+    const cParts = [];
+    for (let j = 0; j < 5; j += 1) {
+      cParts.push(
+        candyPart(
+          IC,
+          0xffffff,
+          j * 0.9 - 1.8,
+          (j % 2) * 0.35,
+          -rnd() * 0.5,
+          0.8 + rnd() * 0.45,
+          0.55 + rnd() * 0.3,
+          0.65
+        )
+      );
+    }
+    const cMesh = new THREE.Mesh(mergeColoredGeometries(cParts), sharedVC);
+    cMesh.position.set(cx, cy, cz);
+    cMesh.userData.basePos = { x: cx, y: cy, z: cz, speed: 0.45 + (i % 3) * 0.15, phase: i * 0.9 };
+    clouds.push(cMesh);
+  }
+
+  // 8) ดาวทองบนปราสาทเส้นชัย (หมุนและลอยเบา ๆ)
+  const finishStar = buildFinishStarMesh();
+  finishStar.position.set(fx, 3.35, fz - 1.4);
+  finishStar.scale.setScalar(0.8);
+  finishStar.userData.baseY = 3.35;
+
+  // เก็บกวาด primitive ชั่วคราว
+  S1.dispose();
+  S2.dispose();
+  S3.dispose();
+  CY.dispose();
+  CN.dispose();
+  BX.dispose();
+  IC.dispose();
+  MUSH_CAP.dispose();
+  LOLLY_SWIRL.dispose();
+
+  const decorationsGroup = new THREE.Group();
+  decorationsGroup.name = 'DecorationsGroup';
+  decorationsGroup.add(staticDecorMesh);
+  for (let i = 0; i < balloons.length; i += 1) decorationsGroup.add(balloons[i]);
+  for (let i = 0; i < clouds.length; i += 1) decorationsGroup.add(clouds[i]);
+
   const group = new THREE.Group();
-  group.name = 'LabBoardGroup';
+  group.name = 'CandySnakeBoardGroup';
+  group.add(staticBoardMesh);
+  group.add(buildTileLabelsAtlasMesh());
+  group.add(finishStar);
+  group.add(decorationsGroup);
 
-  // 1) โต๊ะทดลองและของตกแต่งเตี้ยรอบนอก (1 draw call)
-  group.add(buildLabWorkbenchMesh());
-
-  // 2) แผ่นรองตัดสีมินต์บนโต๊ะ (1 draw call)
-  const matPlane = new THREE.Mesh(
-    new THREE.PlaneGeometry(41.5, 26.2),
-    new THREE.MeshLambertMaterial({ map: createLabMatTexture() })
-  );
-  matPlane.rotation.x = -Math.PI * 0.5;
-  matPlane.position.y = -0.02;
-  matPlane.name = 'LabCuttingMat';
-  group.add(matPlane);
-
-  // 3) สนามแข่ง 12 ช่อง 3 ลู่ + ช่องพิเศษ (1 draw call)
-  group.add(buildSpeedwayTrackMesh());
-
-  // 4) ป้ายชื่อเกมบนเกาะกลางแบบแบน (1 draw call)
-  const logoPlane = new THREE.Mesh(
-    new THREE.PlaneGeometry(11.4, 5.7),
-    new THREE.MeshBasicMaterial({ map: createCenterLogoTexture() })
-  );
-  logoPlane.rotation.x = -Math.PI * 0.5;
-  logoPlane.position.y = 0.175;
-  logoPlane.name = 'CenterLogoPlate';
-  group.add(logoPlane);
-
-  // 5) ป้ายหมายเลขช่อง 1–12 และสัญลักษณ์ช่องพิเศษรอบขอบนอก (1 draw call)
-  group.add(buildTilePlaquesMesh());
-
-  return group;
+  return {
+    group,
+    decorationsGroup,
+    animatedProps: {
+      finishStar,
+      balloons,
+      clouds,
+    },
+  };
 }

@@ -1,284 +1,406 @@
-// สร้างโมเดลหุ่นยนต์ของเล่น Low-poly สีสด (1 Mesh / 1 Draw Call ต่อตัว, ~240-360 triangles ต่อตัว)
-// มีเงาสัมผัสแบนใต้เท้าในตัว (ไม่ใช้ real-time shadow) และขนาดอยู่ในรัศมี <= 0.26
+// สร้างโมเดลตัวละครจิบิน่ารัก (หัวโต ตัวเล็ก ตาโต แก้มชมพู ทรงผม/หมวก 8 แบบ)
+// อ้างอิงสัดส่วนและเทคนิคจาก mockup.js (Three.js 0.162.0, WebGL 1 friendly: merged geometry + vertex colors + blob shadow)
+// เพียง 3 Draw Calls ต่อตัว (visualMesh + outlineMesh ที่ปิดได้เมื่อลดคุณภาพ + blobShadow) และ ~3,400 triangles ต่อตัว
 
 import * as THREE from 'three';
 import { getCharacterById } from '../../../shared/characters.js';
-import {
-  prepareColoredGeometry,
-  mergeColoredGeometries,
-  makeTransform,
-} from './GeometryUtils.js';
+import { mergeColoredGeometries } from './GeometryUtils.js';
 
-// แคช BufferGeometry แยกตาม characterId เพื่อประหยัด RAM (เครื่องเป้าหมาย RAM 4 GB)
-const geometryCache = new Map();
-let sharedRobotMaterial = null;
+// Geometry พื้นฐานที่ใช้ซ้ำตอนประกอบและ merge (ไม่เปลือง RAM)
+const S1 = new THREE.SphereGeometry(1, 12, 9);
+const S2 = new THREE.SphereGeometry(1, 8, 6);
+const S3 = new THREE.OctahedronGeometry(1, 1);
+const CY = new THREE.CylinderGeometry(1, 1, 1, 10);
+const CN = new THREE.ConeGeometry(1, 1, 10);
+const HAIR_CAP = new THREE.SphereGeometry(1, 12, 6, 0, Math.PI * 2, 0, Math.PI * 0.48);
+const HAT_DOME = new THREE.SphereGeometry(1, 12, 6, 0, Math.PI * 2, 0, Math.PI * 0.5);
 
-function getSharedRobotMaterial() {
-  if (!sharedRobotMaterial) {
-    sharedRobotMaterial = new THREE.MeshLambertMaterial({
+// แคช BufferGeometry แยกตาม characterId และท่าทาง ('normal' | 'celebrate' | 'confused')
+const poseGeomCache = new Map();
+
+let sharedVisualMaterial = null;
+let sharedOutlineMaterial = null;
+let sharedBlobMaterial = null;
+let sharedBlobGeometry = null;
+let sharedCrownGeometry = null;
+let sharedCrownMaterial = null;
+let sharedRingGeometry = null;
+let sharedRingMaterial = null;
+
+function getVisualMaterial() {
+  if (!sharedVisualMaterial) {
+    sharedVisualMaterial = new THREE.MeshLambertMaterial({
       vertexColors: true,
     });
   }
-  return sharedRobotMaterial;
+  return sharedVisualMaterial;
+}
+
+function getOutlineMaterial() {
+  if (!sharedOutlineMaterial) {
+    sharedOutlineMaterial = new THREE.MeshBasicMaterial({
+      color: 0x4a2a55,
+      side: THREE.BackSide,
+    });
+  }
+  return sharedOutlineMaterial;
+}
+
+function getBlobShadowMaterial() {
+  if (!sharedBlobMaterial) {
+    const canvas = document.createElement('canvas');
+    canvas.width = 64;
+    canvas.height = 64;
+    const ctx = canvas.getContext('2d');
+    const grad = ctx.createRadialGradient(32, 32, 3, 32, 32, 31);
+    grad.addColorStop(0, 'rgba(70, 30, 90, 0.52)');
+    grad.addColorStop(0.65, 'rgba(70, 30, 90, 0.22)');
+    grad.addColorStop(1, 'rgba(70, 30, 90, 0)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, 64, 64);
+
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    sharedBlobMaterial = new THREE.MeshBasicMaterial({
+      map: tex,
+      transparent: true,
+      depthWrite: false,
+    });
+  }
+  return sharedBlobMaterial;
+}
+
+function getBlobShadowGeometry() {
+  if (!sharedBlobGeometry) {
+    sharedBlobGeometry = new THREE.PlaneGeometry(1.9, 1.9);
+    sharedBlobGeometry.rotateX(-Math.PI * 0.5);
+  }
+  return sharedBlobGeometry;
 }
 
 /**
- * สร้าง BufferGeometry หุ่นยนต์ Low-poly ตามรูปแบบตัวละคร
+ * สร้างชิ้นส่วนพร้อมไล่เฉดสีแนวตั้งนุ่มนวลแบบของเล่น (ตามเทคนิค mockup.js)
  */
-function buildRobotGeometry(character) {
-  const cached = geometryCache.get(character.id);
+function chibiPart(baseGeom, colorVal, x, y, z, sx, sy, sz, rx, ry, rz) {
+  const g = baseGeom.index ? baseGeom.toNonIndexed() : baseGeom.clone();
+  if (g.attributes.uv) g.deleteAttribute('uv');
+
+  const mat4 = new THREE.Matrix4().compose(
+    new THREE.Vector3(x || 0, y || 0, z || 0),
+    new THREE.Quaternion().setFromEuler(new THREE.Euler(rx || 0, ry || 0, rz || 0)),
+    new THREE.Vector3(
+      sx === undefined ? 1 : sx,
+      sy === undefined ? 1 : sy,
+      sz === undefined ? 1 : sz
+    )
+  );
+  g.applyMatrix4(mat4);
+  if (!g.attributes.normal) {
+    g.computeVertexNormals();
+  }
+
+  g.computeBoundingBox();
+  const bb = g.boundingBox;
+  const h = Math.max(0.001, bb.max.y - bb.min.y);
+  const pos = g.attributes.position;
+  const c = new THREE.Color(colorVal);
+  const cols = new Float32Array(pos.count * 3);
+
+  for (let i = 0; i < pos.count; i += 1) {
+    const k = 0.78 + 0.26 * ((pos.getY(i) - bb.min.y) / h);
+    cols[i * 3] = Math.min(1, c.r * k);
+    cols[i * 3 + 1] = Math.min(1, c.g * k);
+    cols[i * 3 + 2] = Math.min(1, c.b * k);
+  }
+  g.setAttribute('color', new THREE.BufferAttribute(cols, 3));
+  return g;
+}
+
+/**
+ * สร้างชุด Geometry { visualGeom, outlineGeom, headTopY } สำหรับตัวละครจิบิและท่าทางที่ระบุ
+ * pose: 'normal' | 'celebrate' | 'confused'
+ */
+function getChibiPoseGeometries(character, pose) {
+  const safePose = pose === 'celebrate' || pose === 'confused' ? pose : 'normal';
+  const cacheKey = character.id + ':' + safePose;
+  const cached = poseGeomCache.get(cacheKey);
   if (cached) return cached;
 
-  const parts = [];
-  const cPri = character.primary;
-  const cSec = character.secondary;
-  const cAcc = character.accent;
-  const cVis = character.visor;
-  const cEye = '#7bf1a8';
-  const cDark = '#334155';
+  const shirt = character.shirt || character.primary;
+  const skin = character.skin || '#ffdfc4';
+  const hair = character.hair || '#4a2a1a';
+  const accent = character.accent || '#ffd93b';
 
-  // 1) แผ่นเงาสัมผัสแบนใต้เท้า (ช่วยให้หุ่นดูติดพื้นโดยไม่เปิด shadowMap)
-  parts.push(
-    prepareColoredGeometry(
-      new THREE.CylinderGeometry(0.25, 0.25, 0.014, 10),
-      '#3b475a',
-      makeTransform(0, 0.008, 0)
-    )
-  );
+  const bodyParts = []; // ส่วนที่มีเส้นขอบ (outline)
+  const faceParts = []; // หน้าตาและผมหน้าม้า (ไม่โดนเส้นขอบบัง)
 
-  // 2) ล้อ/เท้าของเล่น 2 ข้าง
-  parts.push(
-    prepareColoredGeometry(
-      new THREE.BoxGeometry(0.14, 0.14, 0.24),
-      cDark,
-      makeTransform(-0.12, 0.09, 0)
-    )
-  );
-  parts.push(
-    prepareColoredGeometry(
-      new THREE.BoxGeometry(0.14, 0.14, 0.24),
-      cDark,
-      makeTransform(0.12, 0.09, 0)
-    )
-  );
+  const isCelebrate = safePose === 'celebrate';
+  const isConfused = safePose === 'confused';
 
-  // 3) ลำตัว + แผงหน้าอก + แขนจิ๋ว 2 ข้าง
-  if (character.shape === 'round' || character.shape === 'dome') {
-    parts.push(
-      prepareColoredGeometry(
-        new THREE.CylinderGeometry(0.20, 0.22, 0.34, 8),
-        cPri,
-        makeTransform(0, 0.33, 0)
-      )
+  // 1) ขา รองเท้า แขน มือ + ตา แก้ม หู (ซ้าย-ขวา)
+  for (let sideIdx = 0; sideIdx < 2; sideIdx += 1) {
+    const s = sideIdx === 0 ? -1 : 1;
+
+    // ขากางเกงสีน้ำเงินเข้ม + รองเท้าสีขาวน่ารัก
+    bodyParts.push(
+      chibiPart(CY, 0x45508f, s * 0.17, 0.27, 0, 0.12, 0.3, 0.12),
+      chibiPart(S2, 0xffffff, s * 0.18, 0.11, 0.07, 0.17, 0.12, 0.23)
     );
-  } else {
-    parts.push(
-      prepareColoredGeometry(
-        new THREE.BoxGeometry(0.36, 0.34, 0.28),
-        cPri,
-        makeTransform(0, 0.33, 0)
-      )
+
+    // แขนและมือตามท่าทาง
+    let armY = 0.64;
+    let armRotZ = s * 0.7;
+    let handX = s * 0.53;
+    let handY = 0.5;
+    let handZ = 0;
+
+    if (isCelebrate) {
+      // ชูสองแขนขึ้นดีใจ
+      armY = 0.86;
+      armRotZ = s * 2.35;
+      handX = s * 0.53;
+      handY = 1.03;
+    } else if (isConfused && s === 1) {
+      // แขนขวายกขึ้นเกาศีรษะแบบงง ๆ
+      armY = 0.84;
+      armRotZ = 2.05;
+      handX = 0.56;
+      handY = 1.02;
+      handZ = 0.08;
+    }
+
+    bodyParts.push(
+      chibiPart(CY, shirt, s * 0.4, armY, 0, 0.095, 0.36, 0.095, 0, 0, armRotZ),
+      chibiPart(S2, skin, handX, handY, handZ, 0.115, 0.115, 0.115)
+    );
+
+    // ดวงตาโตเป็นประกาย + จุดแววตา 2 จุด + แก้มชมพูระเรื่อ + หู
+    faceParts.push(
+      chibiPart(S2, 0x2b1b3d, s * 0.23, 1.46, 0.62, 0.118, 0.165, 0.07),
+      chibiPart(S3, 0xffffff, s * 0.27, 1.52, 0.69, 0.044, 0.05, 0.03),
+      chibiPart(S3, 0xffffff, s * 0.2, 1.4, 0.69, 0.024, 0.024, 0.02),
+      chibiPart(S2, 0xff8c9e, s * 0.42, 1.29, 0.55, 0.125, 0.072, 0.06),
+      chibiPart(S2, skin, s * 0.71, 1.4, 0, 0.12, 0.14, 0.09)
     );
   }
 
-  // แผงหน้าอกสีรอง
-  parts.push(
-    prepareColoredGeometry(
-      new THREE.BoxGeometry(0.22, 0.18, 0.06),
-      cSec,
-      makeTransform(0, 0.34, 0.15)
-    )
-  );
-  // ปุ่มกลมบนหน้าอก
-  parts.push(
-    prepareColoredGeometry(
-      new THREE.BoxGeometry(0.08, 0.06, 0.03),
-      cAcc,
-      makeTransform(0, 0.34, 0.185)
-    )
+  // 2) ลำตัวเล็ก + ชายเสื้อ + หัวโตกลมน่ารัก
+  bodyParts.push(
+    chibiPart(CY, shirt, 0, 0.62, 0, 0.31, 0.42, 0.26),
+    chibiPart(S2, shirt, 0, 0.84, 0, 0.31, 0.17, 0.26),
+    chibiPart(S2, shirt, 0, 0.43, 0, 0.32, 0.12, 0.27),
+    chibiPart(S3, 0xffffff, 0, 0.7, 0.26, 0.09, 0.09, 0.03),
+    chibiPart(S1, skin, 0, 1.5, 0, 0.72, 0.68, 0.68)
   );
 
-  // แขนซ้าย-ขวา (ขนาดกระทัดรัดอยู่ในรัศมี <= 0.26)
-  parts.push(
-    prepareColoredGeometry(
-      new THREE.BoxGeometry(0.08, 0.22, 0.10),
-      cSec,
-      makeTransform(-0.22, 0.33, 0.02, 0.2, 0, 0.12)
-    )
-  );
-  parts.push(
-    prepareColoredGeometry(
-      new THREE.BoxGeometry(0.08, 0.22, 0.10),
-      cSec,
-      makeTransform(0.22, 0.33, 0.02, 0.2, 0, -0.12)
-    )
-  );
-
-  // 4) หัวหุ่นยนต์แยกตามสไตล์ (boxy, round, antenna, cat, dome, rocket)
-  if (character.shape === 'round') {
-    parts.push(
-      prepareColoredGeometry(
-        new THREE.SphereGeometry(0.20, 8, 6),
-        cPri,
-        makeTransform(0, 0.68, 0)
-      )
-    );
-  } else if (character.shape === 'dome') {
-    parts.push(
-      prepareColoredGeometry(
-        new THREE.CylinderGeometry(0.18, 0.20, 0.20, 8),
-        cPri,
-        makeTransform(0, 0.62, 0)
-      )
-    );
-    parts.push(
-      prepareColoredGeometry(
-        new THREE.SphereGeometry(0.18, 8, 5, 0, Math.PI * 2, 0, Math.PI * 0.5),
-        cSec,
-        makeTransform(0, 0.72, 0)
-      )
+  // 3) ปาก (ยิ้มปกติ / อ้าปากดีใจ / ปากกลมเอียงตอนงง)
+  if (isCelebrate) {
+    faceParts.push(chibiPart(S2, 0xb23a55, 0, 1.22, 0.65, 0.13, 0.1, 0.05));
+  } else if (isConfused) {
+    faceParts.push(
+      chibiPart(S2, 0xb23a55, 0.04, 1.23, 0.66, 0.07, 0.075, 0.04),
+      // คิ้วขมวดเล็กน้อยเมื่อตอบผิด/งง
+      chibiPart(CY, hair, -0.22, 1.66, 0.63, 0.03, 0.16, 0.03, 0, 0, 1.28),
+      chibiPart(CY, hair, 0.22, 1.69, 0.63, 0.03, 0.16, 0.03, 0, 0, -1.85)
     );
   } else {
-    parts.push(
-      prepareColoredGeometry(
-        new THREE.BoxGeometry(0.34, 0.28, 0.28),
-        cPri,
-        makeTransform(0, 0.66, 0)
-      )
+    faceParts.push(chibiPart(S2, 0xb23a55, 0, 1.24, 0.66, 0.1, 0.045, 0.04));
+  }
+
+  // 4) หมวกผมครอบศีรษะ + ผมหน้าม้า 3 ปอย
+  bodyParts.push(chibiPart(HAIR_CAP, hair, 0, 1.58, -0.06, 0.77, 0.72, 0.74, -0.42, 0, 0));
+  const bangs = [
+    [-0.34, 0.5],
+    [0, 0.12],
+    [0.34, -0.45],
+  ];
+  for (let i = 0; i < bangs.length; i += 1) {
+    faceParts.push(
+      chibiPart(S2, hair, bangs[i][0], 1.95, 0.44, 0.27, 0.15, 0.2, 0.5, 0, bangs[i][1])
     );
   }
 
-  // หน้าจอหน้าตา (Visor) + ตาเรืองแสง 2 ดวง (หันไปทาง +Z)
-  parts.push(
-    prepareColoredGeometry(
-      new THREE.BoxGeometry(0.26, 0.14, 0.06),
-      cVis,
-      makeTransform(0, 0.66, 0.14)
-    )
-  );
-  parts.push(
-    prepareColoredGeometry(
-      new THREE.BoxGeometry(0.06, 0.06, 0.03),
-      cEye,
-      makeTransform(-0.06, 0.67, 0.17)
-    )
-  );
-  parts.push(
-    prepareColoredGeometry(
-      new THREE.BoxGeometry(0.06, 0.06, 0.03),
-      cEye,
-      makeTransform(0.06, 0.67, 0.17)
-    )
-  );
+  // 5) ทรงผม / หมวก 8 แบบให้เด็กเลือกตามสไตล์
+  const style = character.style || 'pigtails';
+  let headTopY = 2.45;
 
-  // 5) อุปกรณ์ประดับหัวตามเอกลักษณ์
-  if (character.shape === 'cat') {
-    // หูแมวสามเหลี่ยม
-    parts.push(
-      prepareColoredGeometry(
-        new THREE.ConeGeometry(0.08, 0.16, 4),
-        cSec,
-        makeTransform(-0.11, 0.86, 0, 0, Math.PI * 0.25, 0.12)
-      )
+  if (style === 'pigtails') {
+    for (let sideIdx = 0; sideIdx < 2; sideIdx += 1) {
+      const s = sideIdx === 0 ? -1 : 1;
+      bodyParts.push(
+        chibiPart(S2, hair, s * 0.8, 1.5, -0.15, 0.27, 0.36, 0.27),
+        chibiPart(S3, accent, s * 0.67, 1.75, -0.05, 0.11, 0.11, 0.11)
+      );
+    }
+    headTopY = 2.38;
+  } else if (style === 'cap') {
+    bodyParts.push(
+      chibiPart(HAT_DOME, shirt, 0, 1.88, -0.02, 0.62, 0.42, 0.62),
+      chibiPart(CY, shirt, 0, 1.9, 0.55, 0.34, 0.05, 0.3),
+      chibiPart(S3, accent, 0, 2.31, -0.02, 0.1, 0.1, 0.1)
     );
-    parts.push(
-      prepareColoredGeometry(
-        new THREE.ConeGeometry(0.08, 0.16, 4),
-        cSec,
-        makeTransform(0.11, 0.86, 0, 0, Math.PI * 0.25, -0.12)
-      )
+    headTopY = 2.52;
+  } else if (style === 'bun') {
+    bodyParts.push(
+      chibiPart(S2, hair, 0, 2.3, -0.1, 0.3, 0.26, 0.3),
+      chibiPart(S3, accent, 0.2, 2.18, 0.12, 0.13, 0.13, 0.1)
     );
-  } else if (character.shape === 'rocket') {
-    // กรวยจรวดบนหัว + ครีบหลัง
-    parts.push(
-      prepareColoredGeometry(
-        new THREE.ConeGeometry(0.14, 0.22, 6),
-        cAcc,
-        makeTransform(0, 0.90, 0)
-      )
+    headTopY = 2.65;
+  } else if (style === 'spiky') {
+    const spikes = [
+      [0, 2.27, 0],
+      [-0.35, 2.15, -0.1],
+      [0.35, 2.15, -0.1],
+    ];
+    for (let i = 0; i < spikes.length; i += 1) {
+      const sp = spikes[i];
+      bodyParts.push(chibiPart(CN, hair, sp[0], sp[1], sp[2], 0.19, 0.42, 0.19, 0, 0, -sp[0] * 0.9));
+    }
+    headTopY = 2.6;
+  } else if (style === 'catEars') {
+    for (let sideIdx = 0; sideIdx < 2; sideIdx += 1) {
+      const s = sideIdx === 0 ? -1 : 1;
+      bodyParts.push(
+        chibiPart(S2, shirt, s * 0.46, 2.12, -0.05, 0.24, 0.3, 0.13, 0, 0, -s * 0.3),
+        chibiPart(S2, accent, s * 0.46, 2.12, 0.05, 0.12, 0.17, 0.07, 0, 0, -s * 0.3)
+      );
+    }
+    headTopY = 2.55;
+  } else if (style === 'partyHat') {
+    bodyParts.push(
+      chibiPart(CN, accent, 0, 2.38, -0.05, 0.28, 0.5, 0.28),
+      chibiPart(S3, shirt, 0, 2.66, -0.05, 0.1, 0.1, 0.1)
     );
-    parts.push(
-      prepareColoredGeometry(
-        new THREE.BoxGeometry(0.14, 0.24, 0.10),
-        cSec,
-        makeTransform(0, 0.34, -0.17)
-      )
+    headTopY = 2.84;
+  } else if (style === 'bigBow') {
+    bodyParts.push(
+      chibiPart(S2, shirt, -0.28, 2.22, 0.06, 0.24, 0.17, 0.12, 0, 0, 0.25),
+      chibiPart(S2, shirt, 0.28, 2.22, 0.06, 0.24, 0.17, 0.12, 0, 0, -0.25),
+      chibiPart(S3, accent, 0, 2.2, 0.1, 0.11, 0.11, 0.11)
     );
-  } else if (character.shape === 'antenna') {
-    // เสาอากาศคู่พร้อมลูกบอลสีสด
-    parts.push(
-      prepareColoredGeometry(
-        new THREE.CylinderGeometry(0.02, 0.02, 0.16, 5),
-        cDark,
-        makeTransform(-0.08, 0.86, 0, 0, 0, 0.22)
-      )
+    headTopY = 2.52;
+  } else if (style === 'beret') {
+    bodyParts.push(
+      chibiPart(S2, shirt, -0.08, 2.14, -0.04, 0.66, 0.24, 0.62, 0.08, 0, 0.22),
+      chibiPart(CY, accent, -0.14, 2.38, -0.04, 0.05, 0.16, 0.05, 0, 0, 0.25)
     );
-    parts.push(
-      prepareColoredGeometry(
-        new THREE.CylinderGeometry(0.02, 0.02, 0.16, 5),
-        cDark,
-        makeTransform(0.08, 0.86, 0, 0, 0, -0.22)
-      )
-    );
-    parts.push(
-      prepareColoredGeometry(
-        new THREE.BoxGeometry(0.07, 0.07, 0.07),
-        cAcc,
-        makeTransform(-0.10, 0.94, 0)
-      )
-    );
-    parts.push(
-      prepareColoredGeometry(
-        new THREE.BoxGeometry(0.07, 0.07, 0.07),
-        cAcc,
-        makeTransform(0.10, 0.94, 0)
-      )
-    );
-  } else {
-    // เสาอากาศเดี่ยวตรงกลางพร้อมไฟปลายเสา
-    parts.push(
-      prepareColoredGeometry(
-        new THREE.CylinderGeometry(0.022, 0.022, 0.14, 5),
-        cDark,
-        makeTransform(0, 0.87, 0)
-      )
-    );
-    parts.push(
-      prepareColoredGeometry(
-        new THREE.BoxGeometry(0.08, 0.08, 0.08),
-        cAcc,
-        makeTransform(0, 0.95, 0)
-      )
-    );
+    headTopY = 2.58;
   }
 
-  const merged = mergeColoredGeometries(parts);
-  geometryCache.set(character.id, merged);
-  return merged;
+  const outlineGeom = mergeColoredGeometries(bodyParts);
+  const visualGeom = mergeColoredGeometries(bodyParts.concat(faceParts));
+  const bundle = { visualGeom, outlineGeom, headTopY };
+  poseGeomCache.set(cacheKey, bundle);
+  return bundle;
 }
 
 /**
- * สร้าง Mesh หุ่นยนต์ 1 ตัว (1 Draw Call)
+ * สร้างตัวละครจิบิ 1 ตัว (รองรับเปลี่ยนท่าทาง 'normal' | 'celebrate' | 'confused' โดยไม่เพิ่ม Draw Call)
+ * คืน { group, bodyRoot, visualMesh, outlineMesh, blobMesh, headTopY, setPose, setOutlineVisible }
+ */
+export function createChibiActor(characterId, outlineEnabled) {
+  const character = getCharacterById(characterId);
+  const initialBundle = getChibiPoseGeometries(character, 'normal');
+
+  const group = new THREE.Group();
+  group.name = 'Chibi_' + character.id;
+
+  // เงาวงกลมปลอมติดพื้น (แยกจาก bodyRoot เพื่อให้เวลาจิบิกระโดด เงายังติดพื้นอยู่)
+  const blobMesh = new THREE.Mesh(getBlobShadowGeometry(), getBlobShadowMaterial());
+  blobMesh.position.y = 0.02;
+  blobMesh.frustumCulled = false;
+  group.add(blobMesh);
+
+  // ส่วนลำตัว/หัว/เส้นขอบที่ขยับกระโดดและยืดหดได้
+  const bodyRoot = new THREE.Group();
+
+  const visualMesh = new THREE.Mesh(initialBundle.visualGeom, getVisualMaterial());
+  visualMesh.frustumCulled = false;
+
+  const outlineMesh = new THREE.Mesh(initialBundle.outlineGeom, getOutlineMaterial());
+  outlineMesh.scale.set(1.045, 1.025, 1.045);
+  outlineMesh.position.y = -0.02;
+  outlineMesh.visible = outlineEnabled !== false;
+  outlineMesh.frustumCulled = false;
+
+  bodyRoot.add(visualMesh, outlineMesh);
+  group.add(bodyRoot);
+
+  let currentPose = 'normal';
+
+  return {
+    group,
+    bodyRoot,
+    visualMesh,
+    outlineMesh,
+    blobMesh,
+    headTopY: initialBundle.headTopY,
+    setPose(pose) {
+      const nextPose = pose === 'celebrate' || pose === 'confused' ? pose : 'normal';
+      if (nextPose === currentPose) return;
+      currentPose = nextPose;
+      const b = getChibiPoseGeometries(character, nextPose);
+      visualMesh.geometry = b.visualGeom;
+      outlineMesh.geometry = b.outlineGeom;
+    },
+    setOutlineVisible(flag) {
+      outlineMesh.visible = Boolean(flag);
+    },
+  };
+}
+
+/**
+ * คงฟังก์ชันชื่อเดิมไว้เผื่อโค้ดอื่นเรียกใช้
  */
 export function createRobotMesh(characterId) {
-  const character = getCharacterById(characterId);
-  const geom = buildRobotGeometry(character);
-  const mesh = new THREE.Mesh(geom, getSharedRobotMaterial());
-  mesh.frustumCulled = false; // กล้องคงที่เห็นทั้งสนามอยู่แล้ว ลดงาน frustum check
-  return mesh;
+  return createChibiActor(characterId, true).group;
 }
 
 /**
  * สร้างวงแหวนไฮไลต์ใต้เท้าสำหรับทีมตัวเอง (1 Draw Call ต่อตัวในทีมเรา สูงสุด 2 ตัว)
  */
 export function createTeamHighlightRing() {
-  const geom = new THREE.RingGeometry(0.28, 0.42, 16);
-  geom.rotateX(-Math.PI * 0.5);
-  const mat = new THREE.MeshBasicMaterial({
-    color: 0xfacc15,
-    side: THREE.DoubleSide,
-  });
-  const mesh = new THREE.Mesh(geom, mat);
+  if (!sharedRingGeometry) {
+    sharedRingGeometry = new THREE.TorusGeometry(0.95, 0.11, 8, 24);
+    sharedRingGeometry.rotateX(Math.PI * 0.5);
+  }
+  if (!sharedRingMaterial) {
+    sharedRingMaterial = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+    });
+  }
+  const mesh = new THREE.Mesh(sharedRingGeometry, sharedRingMaterial);
   mesh.visible = false;
+  mesh.frustumCulled = false;
+  return mesh;
+}
+
+/**
+ * สร้างมงกุฎทอง 3 มิติสำหรับลอยบนหัวทีมอันดับ 1 (1 Draw Call ต่อมงกุฎ, ~160 triangles)
+ */
+export function createLeaderCrownMesh() {
+  if (!sharedCrownGeometry) {
+    const parts = [];
+    // ฐานวงแหวนมงกุฎทอง
+    parts.push(chibiPart(CY, 0xffc815, 0, 0.12, 0, 0.34, 0.2, 0.34));
+    // ยอดแหลม 5 แฉก + อัญมณีปลายยอด
+    for (let i = 0; i < 5; i += 1) {
+      const a = (i * Math.PI * 2) / 5;
+      const cx = Math.cos(a) * 0.25;
+      const cz = Math.sin(a) * 0.25;
+      parts.push(chibiPart(CN, 0xffdf3c, cx, 0.34, cz, 0.12, 0.32, 0.12));
+      parts.push(chibiPart(S3, i % 2 === 0 ? 0xff4d79 : 0x38bdf8, cx, 0.5, cz, 0.065, 0.065, 0.065));
+    }
+    sharedCrownGeometry = mergeColoredGeometries(parts);
+  }
+  if (!sharedCrownMaterial) {
+    sharedCrownMaterial = new THREE.MeshLambertMaterial({
+      vertexColors: true,
+      emissive: 0x6b4700,
+    });
+  }
+  const mesh = new THREE.Mesh(sharedCrownGeometry, sharedCrownMaterial);
+  mesh.visible = false;
+  mesh.frustumCulled = false;
   return mesh;
 }

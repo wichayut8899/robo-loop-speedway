@@ -6,12 +6,15 @@ import * as THREE from 'three';
  * สร้าง WebGL1Renderer ที่เหมาะกับเครื่องเป้าหมาย (i3-2100 / Intel HD / RAM 4 GB / Chrome 109)
  * - บังคับ WebGL 1 (WebGL1Renderer)
  * - ปิด shadowMap (ไม่มีเงาเรียลไทม์)
- * - คุม pixelRatio ไม่เกิน 1.25 เพื่อลดภาระ Fill-rate บน Intel HD Graphics
+ * - รองรับปิดขอบเนียน (antialias: false) เมื่อระบบลดคุณภาพทำงานถึงขั้นที่ 3
  */
-export function createWebGL1Renderer(canvas) {
+export function createWebGL1Renderer(canvas, options) {
+  const opts = options || {};
+  const antialias = opts.antialias !== false;
+
   const renderer = new THREE.WebGL1Renderer({
     canvas,
-    antialias: true,
+    antialias,
     alpha: false,
     depth: true,
     stencil: false,
@@ -37,6 +40,7 @@ export function createWebGL1Renderer(canvas) {
       glVersion: String(glVersion),
       glRenderer: String(glRenderer),
       pixelRatio: dpr,
+      antialias,
     },
   };
 }

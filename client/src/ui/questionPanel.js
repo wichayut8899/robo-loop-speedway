@@ -7,8 +7,28 @@ import {
   SPECIAL_EFFECT,
 } from '../../../shared/rules.js';
 import { TILE_TYPE } from '../../../shared/constants.js';
+import { iconSvg } from './icons.js';
+import sampleBugSvg from '../../public/assets/questions/sample-bug.svg?raw';
+import sampleLoopSvg from '../../public/assets/questions/sample-loop.svg?raw';
+import samplePatternSvg from '../../public/assets/questions/sample-pattern.svg?raw';
+import sampleSafetySvg from '../../public/assets/questions/sample-safety.svg?raw';
+import sampleSequenceSvg from '../../public/assets/questions/sample-sequence.svg?raw';
 
 const CHOICE_LABELS = ['ก', 'ข', 'ค'];
+
+function normalizeInlineSvg(raw) {
+  return String(raw || '')
+    .trim()
+    .replace(/font-family="Kanit/g, 'font-family="Mitr');
+}
+
+const BUILTIN_QUESTION_SVGS = Object.freeze({
+  '/assets/questions/sample-bug.svg': normalizeInlineSvg(sampleBugSvg),
+  '/assets/questions/sample-loop.svg': normalizeInlineSvg(sampleLoopSvg),
+  '/assets/questions/sample-pattern.svg': normalizeInlineSvg(samplePatternSvg),
+  '/assets/questions/sample-safety.svg': normalizeInlineSvg(sampleSafetySvg),
+  '/assets/questions/sample-sequence.svg': normalizeInlineSvg(sampleSequenceSvg),
+});
 
 function escapeHtml(str) {
   return String(str == null ? '' : str)
@@ -36,7 +56,10 @@ export class QuestionPanel {
       onRestart: null,
     };
     this.lastRenderKey = '';
-    this.imageCache = new Map(); // imagePath -> objectUrl
+    this.showAllRanksModal = false;
+    this.lastSnapshot = null;
+    this.imageCache = new Map(); // imagePath -> objectUrl (raster fallback)
+    this.svgCache = new Map(Object.entries(BUILTIN_QUESTION_SVGS)); // imagePath -> inline svg markup
 
     this.mountEl.addEventListener('click', (ev) => {
       const btn = ev.target.closest('button[data-action]');
@@ -49,43 +72,50 @@ export class QuestionPanel {
         this.handlers.onRollDice();
       } else if (action === 'restart' && this.handlers.onRestart) {
         this.handlers.onRestart();
+      } else if (action === 'toggle-all-ranks') {
+        this.showAllRanksModal = !this.showAllRanksModal;
+        if (this.lastSnapshot) this.render(this.lastSnapshot);
+      } else if (action === 'close-all-ranks') {
+        this.showAllRanksModal = false;
+        if (this.lastSnapshot) this.render(this.lastSnapshot);
       }
     });
   }
 
   _hydrateQuestionImage() {
-    const img = this.mountEl.querySelector('img[data-qsrc]');
-    if (!img) return;
-    const rawSrc = img.getAttribute('data-qsrc');
+    const wrap = this.mountEl.querySelector('.question-img-wrap[data-qsrc]');
+    if (!wrap) return;
+    const rawSrc = wrap.getAttribute('data-qsrc');
     if (!rawSrc) return;
 
-    const cached = this.imageCache.get(rawSrc);
-    if (cached) {
-      if (img.getAttribute('src') !== cached) {
-        img.src = cached;
+    // ภาพประกอบคำถามแบบ SVG: ดึงมาฝังเป็น Inline SVG เพื่อใช้ฟอนต์ Mitr ได้และไม่มีไอคอนภาพเสียบน Chrome 109/WebView
+    if (/\.svg(\?|$)/i.test(rawSrc)) {
+      const cachedSvg = this.svgCache.get(rawSrc);
+      if (cachedSvg) {
+        wrap.innerHTML = cachedSvg;
+        return;
       }
-      return;
-    }
-
-    const fetchAndApply = () => {
-      fetch(rawSrc, { cache: 'reload' })
-        .then((res) => (res.ok ? res.blob() : null))
-        .then((blob) => {
-          if (!blob) return;
-          const objUrl = URL.createObjectURL(blob);
-          this.imageCache.set(rawSrc, objUrl);
-          const currentImg = this.mountEl.querySelector('img[data-qsrc]');
-          if (currentImg && currentImg.getAttribute('data-qsrc') === rawSrc) {
-            currentImg.src = objUrl;
+      fetch(rawSrc)
+        .then((res) => (res.ok ? res.text() : ''))
+        .then((svgText) => {
+          const trimmed = String(svgText || '').trim();
+          if (!trimmed.startsWith('<svg')) return;
+          const cleanSvg = trimmed.replace(/font-family="Kanit/g, 'font-family="Mitr');
+          this.svgCache.set(rawSrc, cleanSvg);
+          const currentWrap = this.mountEl.querySelector('.question-img-wrap[data-qsrc]');
+          if (currentWrap && currentWrap.getAttribute('data-qsrc') === rawSrc) {
+            currentWrap.innerHTML = cleanSvg;
           }
         })
         .catch(() => {});
-    };
+      return;
+    }
 
-    img.addEventListener('error', fetchAndApply, { once: true });
-    // เฉพาะกรณีที่โหลดเสร็จแล้วแต่ภาพไม่ขึ้น (naturalWidth === 0) ให้ลองดึงซ้ำ
-    if (img.complete && img.naturalWidth === 0) {
-      fetchAndApply();
+    const img = wrap.querySelector('img');
+    if (!img) return;
+    const cached = this.imageCache.get(rawSrc);
+    if (cached && img.getAttribute('src') !== cached) {
+      img.src = cached;
     }
   }
 
@@ -98,6 +128,10 @@ export class QuestionPanel {
    */
   render(snapshot) {
     if (!snapshot) return;
+    this.lastSnapshot = snapshot;
+    if (snapshot.phase !== GAME_PHASE.FINISHED) {
+      this.showAllRanksModal = false;
+    }
 
     const viewerTeam = this._findViewerTeam(snapshot);
     const actorsById = new Map();
@@ -114,6 +148,8 @@ export class QuestionPanel {
       snapshot.phase,
       snapshot.paused ? 'P' : 'R',
       snapshot.round,
+      snapshot.endReason || '',
+      snapshot.phase === GAME_PHASE.FINISHED ? (this.showAllRanksModal ? 'ALL' : 'PODIUM') : '',
       snapshot.question ? snapshot.question.id : '',
       viewerPlayer ? (viewerPlayer.connected ? '1' : '0') : '0',
       viewerTeam
@@ -173,7 +209,12 @@ export class QuestionPanel {
   _updateLiveTimers(snapshot) {
     const qTimer = this.mountEl.querySelector('[data-role="q-timer"]');
     if (qTimer) {
-      qTimer.textContent = snapshot.phaseRemainingSec + ' วิ';
+      const qTimerText = qTimer.querySelector('[data-role="q-timer-text"]');
+      if (qTimerText) {
+        qTimerText.textContent = snapshot.phaseRemainingSec + ' วิ';
+      } else {
+        qTimer.textContent = snapshot.phaseRemainingSec + ' วิ';
+      }
       qTimer.className = 'q-timer' + (snapshot.phaseRemainingSec <= 10 ? ' urgent' : '');
     }
     const qProgress = this.mountEl.querySelector('[data-role="q-progress"]');
@@ -278,23 +319,36 @@ export class QuestionPanel {
     // ป้ายแจ้งช่องพิเศษจาก "ช่องที่ยืนตอนตอบ"
     let specialHtml = '';
     if (viewerTeam) {
-      if (viewerTeam.startTileType === TILE_TYPE.TAILWIND) {
+      if (viewerTeam.alreadyFinishedAtRoundStart) {
+        specialHtml =
+          '<div class="special-alert info">' +
+          iconSvg('star', 18) +
+          ' ถึงเส้นชัยแล้ว (ช่อง 32 รอบที่ ' +
+          viewerTeam.finishedRound +
+          ') — ตอบฝึกคิดต่อได้ แต่อันดับไม่เปลี่ยน</div>';
+      } else if (viewerTeam.startTileType === TILE_TYPE.TAILWIND) {
         if (viewerTeam.isBottomHalf) {
           specialHtml =
-            '<div class="special-alert tailwind">ช่อง ' +
+            '<div class="special-alert tailwind">' +
+            iconSvg('wind', 18) +
+            ' ช่อง ' +
             viewerTeam.startTileNumber +
-            ' ลมส่ง! คุณอยู่ครึ่งหลัง หากตอบถูกจะเดินเพิ่ม +2 ช่อง</div>';
+            ' ลมส่ง! คุณอยู่ครึ่งหลังของอันดับ หากตอบถูกจะเดินเพิ่ม +2 ช่อง</div>';
         } else {
           specialHtml =
-            '<div class="special-alert info">ยืนช่อง ' +
+            '<div class="special-alert info">' +
+            iconSvg('wind', 18) +
+            ' ยืนช่อง ' +
             viewerTeam.startTileNumber +
-            ' (ลมส่ง — โบนัส +2 ให้เฉพาะทีมครึ่งหลัง)</div>';
+            ' (ลมส่ง — โบนัส +2 ให้เฉพาะทีมครึ่งหลังของอันดับ)</div>';
         }
-      } else if (viewerTeam.startTileType === TILE_TYPE.MALFUNCTION) {
+      } else if (viewerTeam.startTileType === TILE_TYPE.BUG) {
         specialHtml =
-          '<div class="special-alert malfunction">ระวัง! คุณยืนช่อง ' +
+          '<div class="special-alert malfunction">' +
+          iconSvg('bug', 18) +
+          ' ระวัง! คุณยืนช่อง ' +
           viewerTeam.startTileNumber +
-          ' ขัดข้อง หากตอบผิดจะถอยหลัง 1 ช่อง</div>';
+          ' บั๊ก หากตอบผิดจะถอยหลัง 1 ช่อง</div>';
       }
     }
 
@@ -305,15 +359,15 @@ export class QuestionPanel {
       const isCorrectChoice = isReveal && q.answerIndex === i;
       const isWrongSelected = isReveal && isSelected && q.answerIndex !== i;
 
-      let cls = 'choice-btn';
+      let cls = 'choice-btn choice-opt-' + i;
       if (isSelected) cls += ' selected';
       if (isCorrectChoice) cls += ' correct';
       if (isWrongSelected) cls += ' wrong';
 
       let mark = '';
-      if (isCorrectChoice) mark = '<span class="choice-mark ok">ถูก</span>';
-      else if (isWrongSelected) mark = '<span class="choice-mark bad">ที่เลือก</span>';
-      else if (isSelected && isAnswering) mark = '<span class="choice-mark wait">เลือกแล้ว</span>';
+      if (isCorrectChoice) mark = '<span class="choice-mark ok">' + iconSvg('check', 18) + ' ถูก</span>';
+      else if (isWrongSelected) mark = '<span class="choice-mark bad">' + iconSvg('cross', 18) + ' ที่เลือก</span>';
+      else if (isSelected && isAnswering) mark = '<span class="choice-mark wait">' + iconSvg('check', 16) + ' เลือกแล้ว</span>';
 
       choicesHtml +=
         '<button type="button" class="' +
@@ -338,10 +392,19 @@ export class QuestionPanel {
     if (isReveal) {
       let outcomeText = 'รอผลการประเมิน...';
       let outcomeCls = 'neutral';
+      let outcomeIcon = 'sparkle';
       if (viewerTeam) {
-        if (viewerTeam.allDisconnected) {
+        if (viewerTeam.alreadyFinishedAtRoundStart) {
+          outcomeText =
+            viewerTeam.answerStatus === ANSWER_STATUS.CORRECT
+              ? 'ตอบถูกต้อง! (ทีมคุณถึงเส้นชัยแล้ว อันดับคงเดิม)'
+              : 'ถึงเส้นชัยแล้ว (ช่อง 32) — อันดับคงเดิม';
+          outcomeCls = viewerTeam.answerStatus === ANSWER_STATUS.CORRECT ? 'good' : 'neutral';
+          outcomeIcon = viewerTeam.answerStatus === ANSWER_STATUS.CORRECT ? 'star' : 'flag';
+        } else if (viewerTeam.allDisconnected) {
           outcomeText = 'หลุดการเชื่อมต่อ — ตำแหน่งคงเดิม (ไม่เดินและไม่ถอย)';
           outcomeCls = 'neutral';
+          outcomeIcon = 'warning';
         } else if (viewerTeam.answerStatus === ANSWER_STATUS.CORRECT) {
           const boostNote =
             viewerTeam.startTileType === TILE_TYPE.TAILWIND && viewerTeam.isBottomHalf
@@ -349,15 +412,18 @@ export class QuestionPanel {
               : '';
           outcomeText = 'ตอบถูกต้อง! เตรียมทอยลูกเต๋า 1–3 ช่อง' + boostNote;
           outcomeCls = 'good';
+          outcomeIcon = 'check';
         } else if (viewerTeam.answerStatus === ANSWER_STATUS.WRONG) {
           outcomeText =
-            viewerTeam.startTileType === TILE_TYPE.MALFUNCTION
-              ? 'ตอบผิดบนช่องขัดข้อง! เตรียมถอยหลัง 1 ช่อง'
+            viewerTeam.startTileType === TILE_TYPE.BUG
+              ? 'ตอบผิดบนช่องบั๊ก! เตรียมถอยหลัง 1 ช่อง'
               : 'ตอบผิด — รอบนี้อยู่ที่เดิม';
           outcomeCls = 'bad';
+          outcomeIcon = 'cross';
         } else {
           outcomeText = 'หมดเวลาไม่ทันตอบ — รอบนี้อยู่ที่เดิม';
           outcomeCls = 'neutral';
+          outcomeIcon = 'clock';
         }
       }
 
@@ -365,6 +431,8 @@ export class QuestionPanel {
         '<div class="reveal-outcome ' +
         outcomeCls +
         '">' +
+        iconSvg(outcomeIcon, 22) +
+        ' ' +
         escapeHtml(outcomeText) +
         '</div>' +
         '<div class="explanation-box"><strong>คำอธิบาย:</strong> ' +
@@ -372,17 +440,37 @@ export class QuestionPanel {
         '</div>';
     } else if (viewerTeam && viewerTeam.hasSubmitted) {
       revealBoxHtml =
-        '<div class="submitted-note">ส่งคำตอบเรียบร้อยแล้ว รอเฉลยพร้อมกันเมื่อหมดเวลา...</div>';
+        '<div class="submitted-note">' +
+        iconSvg('check', 18) +
+        ' ส่งคำตอบเรียบร้อยแล้ว รอเฉลยพร้อมกันเมื่อหมดเวลา...</div>';
     }
 
-    const resolvedImgSrc = q.image ? this.imageCache.get(q.image) || q.image : '';
-    const imageHtml = q.image
-      ? '<div class="question-img-wrap"><img src="' +
-        escapeHtml(resolvedImgSrc) +
-        '" data-qsrc="' +
-        escapeHtml(q.image) +
-        '" width="420" height="180" loading="eager" decoding="sync" alt="ภาพประกอบคำถาม" /></div>'
-      : '';
+    let imageHtml = '';
+    if (q.image) {
+      const isSvg = /\.svg(\?|$)/i.test(q.image);
+      const cachedSvg = isSvg ? this.svgCache.get(q.image) : null;
+      if (cachedSvg) {
+        imageHtml =
+          '<div class="question-img-wrap" data-qsrc="' +
+          escapeHtml(q.image) +
+          '">' +
+          cachedSvg +
+          '</div>';
+      } else if (isSvg) {
+        imageHtml =
+          '<div class="question-img-wrap" data-qsrc="' +
+          escapeHtml(q.image) +
+          '"><span class="img-loading-hint">กำลังโหลดภาพประกอบ...</span></div>';
+      } else {
+        const resolvedImgSrc = this.imageCache.get(q.image) || q.image;
+        imageHtml =
+          '<div class="question-img-wrap" data-qsrc="' +
+          escapeHtml(q.image) +
+          '"><img src="' +
+          escapeHtml(resolvedImgSrc) +
+          '" width="420" height="180" loading="eager" decoding="sync" alt="ภาพประกอบคำถาม" /></div>';
+      }
+    }
 
     const timerPct =
       snapshot.phaseDurationMs > 0
@@ -394,7 +482,9 @@ export class QuestionPanel {
       '<div class="question-modal">' +
       '<div class="q-header">' +
       '<div class="q-meta">' +
-      '<span class="q-pill round">รอบที่ ' +
+      '<span class="q-pill round">' +
+      iconSvg('flag', 18) +
+      ' รอบที่ ' +
       snapshot.round +
       ' / ' +
       snapshot.totalRounds +
@@ -411,8 +501,10 @@ export class QuestionPanel {
       '<div class="q-timer' +
       (snapshot.phaseRemainingSec <= 10 ? ' urgent' : '') +
       '" data-role="q-timer">' +
+      iconSvg('clock', 22) +
+      ' <span data-role="q-timer-text">' +
       snapshot.phaseRemainingSec +
-      ' วิ</div>' +
+      ' วิ</span></div>' +
       '</div>' +
       '<div class="q-progress-track"><div class="q-progress-bar" data-role="q-progress" style="width:' +
       timerPct +
@@ -444,9 +536,9 @@ export class QuestionPanel {
         : null;
 
     if (isRollPhase) {
-      // ช่วงทอยและเดิน: เห็นกระดาน 3D เต็มพื้นที่ + แถบปุ่มทอยลอยกระชับด้านบน
       const needsRoll =
         viewerTeam &&
+        !viewerTeam.alreadyFinishedAtRoundStart &&
         viewerTeam.answerStatus === ANSWER_STATUS.CORRECT &&
         !viewerTeam.moveApplied &&
         !viewerTeam.allDisconnected;
@@ -456,7 +548,8 @@ export class QuestionPanel {
         if (isMyTurn) {
           actionHtml =
             '<button type="button" class="roll-cta-btn" data-action="roll">' +
-            'ทอยลูกเต๋า (1–3) !' +
+            iconSvg('dice', 30) +
+            ' ทอยลูกเต๋า (1–3)!' +
             '</button>' +
             '<span class="roll-sub" data-role="roll-sub">ไม่กดจะทอยอัตโนมัติใน ' +
             snapshot.autoRollRemainingSec +
@@ -488,7 +581,6 @@ export class QuestionPanel {
       );
     }
 
-    // ช่วงเปลี่ยนรอบ (5 วิ)
     const nextNote =
       snapshot.round < snapshot.totalRounds
         ? 'เตรียมเข้าสู่รอบที่ ' + (snapshot.round + 1) + ' ใน ' + snapshot.phaseRemainingSec + ' วิ'
@@ -515,8 +607,19 @@ export class QuestionPanel {
   _formatMoveSummary(team) {
     const mr = team.moveResult;
     if (!mr) return 'อยู่ที่เดิม';
+    if (mr.specialEffect === SPECIAL_EFFECT.FINISHED_HOLD) {
+      return 'ถึงเส้นชัยแล้ว! (ช่อง 32 รอบที่ ' + team.finishedRound + ')';
+    }
     if (mr.specialEffect === SPECIAL_EFFECT.DISCONNECTED_HOLD) {
       return 'หลุดการเชื่อมต่อ: ตำแหน่งคงอยู่ (ไม่เดินและไม่ถอย)';
+    }
+    if (mr.reachedFinishThisRound) {
+      return (
+        (team.autoRolled ? 'ทอยอัตโนมัติได้ ' : 'ทอยได้ ') +
+        mr.diceRoll +
+        (mr.bonusOrPenalty > 0 ? ' + ลมส่ง 2' : '') +
+        ' -> ถึงปราสาทเส้นชัย (ช่อง 32)!'
+      );
     }
     if (mr.specialEffect === SPECIAL_EFFECT.TAILWIND_BOOST) {
       return (
@@ -527,8 +630,8 @@ export class QuestionPanel {
         ' ช่อง!'
       );
     }
-    if (mr.specialEffect === SPECIAL_EFFECT.MALFUNCTION_BACK) {
-      return 'ช่องขัดข้อง! ตอบผิด ถอยหลัง 1 ช่อง';
+    if (mr.specialEffect === SPECIAL_EFFECT.BUG_BACK) {
+      return 'ช่องบั๊ก! ตอบผิด ถอยหลัง 1 ช่อง';
     }
     if (mr.totalDelta > 0) {
       return (
@@ -551,81 +654,200 @@ export class QuestionPanel {
     }
 
     const titleText = snapshot.isJointWin
-      ? 'ชนะร่วม! (' + winnerNames.join(', ') + ')'
-      : 'ผู้ชนะเลิศ: ' + (winnerNames[0] || '-');
+      ? 'ชนะร่วม! ผู้ชนะ Top 3'
+      : 'ผู้ชนะ Top 3';
 
-    let ownSummary = '';
+    const shownWinners =
+      winnerNames.length > 3
+        ? winnerNames.slice(0, 3).join(', ') + ' (+อีก ' + (winnerNames.length - 3) + ' ทีม)'
+        : winnerNames.join(', ') || '-';
+
+    let endBadgeText = 'จบการแข่งขันครบ ' + snapshot.totalRounds + ' รอบ';
+    if (snapshot.endReason === 'all_finished') {
+      endBadgeText = 'ทุกทีมถึงปราสาทเส้นชัยครบแล้ว (รอบที่ ' + snapshot.round + ')';
+    } else if (snapshot.endReason === 'teacher_ended') {
+      endBadgeText = 'คุณครูจบเกมและประกาศผล (รอบที่ ' + snapshot.round + ')';
+    }
+
+    const totalTeams = snapshot.teams.length;
+    let ownSummaryDockHtml = '';
     if (viewerTeam) {
-      ownSummary =
-        '<div class="results-own-card">' +
-        '<span>ทีมของคุณ: <strong>' +
-        escapeHtml(viewerTeam.name) +
-        '</strong></span>' +
-        '<span>อันดับที่ <strong>' +
-        viewerTeam.rank +
-        '</strong></span>' +
-        '<span>ระยะรวม <strong>' +
-        viewerTeam.distance +
-        ' ช่อง</strong> (รอบที่ ' +
-        viewerTeam.lap +
-        ')</span>' +
-        '<span>ตอบถูก <strong>' +
-        viewerTeam.correctCount +
+      const ownPosText = viewerTeam.isFinished
+        ? 'ถึงเส้นชัยรอบที่ ' + viewerTeam.finishedRound + ' (ช่อง 32)'
+        : 'ช่อง ' + viewerTeam.distance + ' / 32';
+      const rank = viewerTeam.rank;
+      const rankClass =
+        rank === 1 ? 'rank-1' : rank === 2 ? 'rank-2' : rank === 3 ? 'rank-3' : 'rank-other';
+      const rankIcon = rank === 1 ? 'crown' : rank <= 3 ? 'trophy' : 'star';
+      const praiseText =
+        rank === 1
+          ? 'ยอดเยี่ยมมาก แชมป์ประจำรอบ!'
+          : rank <= 3
+          ? 'สุดยอดเลย ติดอันดับ Top 3!'
+          : 'เก่งมาก สู้ต่อไปในรอบหน้านะ!';
+
+      ownSummaryDockHtml =
+        '<div class="podium-own-card">' +
+        '<div class="podium-rank-medal ' +
+        rankClass +
+        '">' +
+        iconSvg(rankIcon, 22) +
+        '<span>#' +
+        rank +
+        '</span>' +
+        '</div>' +
+        '<div class="podium-own-details">' +
+        '<div class="podium-own-heading">อันดับของคุณ: <strong>อันดับที่ ' +
+        rank +
         ' / ' +
-        snapshot.totalRounds +
-        ' ข้อ</strong></span>' +
+        totalTeams +
+        ' ทีม</strong> • ทีม ' +
+        escapeHtml(viewerTeam.name) +
+        '</div>' +
+        '<div class="podium-own-meta">' +
+        escapeHtml(ownPosText) +
+        ' • ตอบถูก <strong>' +
+        viewerTeam.correctCount +
+        ' ข้อ</strong> • ' +
+        praiseText +
+        '</div>' +
+        '</div>' +
+        '</div>';
+    } else {
+      ownSummaryDockHtml =
+        '<div class="podium-own-card">' +
+        '<div class="podium-rank-medal rank-other">' +
+        iconSvg('trophy', 22) +
+        '</div>' +
+        '<div class="podium-own-details">' +
+        '<div class="podium-own-heading">สรุปผลการแข่งขันทั้งหมด ' +
+        totalTeams +
+        ' ทีม</div>' +
+        '<div class="podium-own-meta">' +
+        escapeHtml(endBadgeText) +
+        '</div>' +
+        '</div>' +
         '</div>';
     }
 
-    let rowsHtml = '';
-    for (let i = 0; i < snapshot.teams.length; i += 1) {
-      const t = snapshot.teams[i];
-      const isOwn = viewerTeam && t.id === viewerTeam.id;
-      rowsHtml +=
-        '<tr class="' +
-        (isOwn ? 'own-row' : '') +
-        (t.rank === 1 ? ' winner-row' : '') +
-        '">' +
-        '<td>#' +
-        t.rank +
-        '</td>' +
-        '<td>' +
-        escapeHtml(t.name) +
-        '</td>' +
-        '<td>' +
-        t.distance +
-        ' ช่อง (รอบ ' +
-        t.lap +
-        ')</td>' +
-        '<td>' +
-        t.correctCount +
-        ' ข้อ</td>' +
-        '</tr>';
+    let modalHtml = '';
+    if (this.showAllRanksModal) {
+      let ownModalCard = '';
+      if (viewerTeam) {
+        const ownPosText = viewerTeam.isFinished
+          ? 'ถึงเส้นชัยรอบที่ ' + viewerTeam.finishedRound + ' (ช่อง 32)'
+          : 'ช่อง ' + viewerTeam.distance + ' / 32';
+        ownModalCard =
+          '<div class="results-own-card">' +
+          '<span>ทีมของคุณ: <strong>' +
+          escapeHtml(viewerTeam.name) +
+          '</strong></span>' +
+          '<span>อันดับที่ <strong>' +
+          viewerTeam.rank +
+          ' / ' +
+          totalTeams +
+          '</strong></span>' +
+          '<span>สถานะ <strong>' +
+          ownPosText +
+          '</strong></span>' +
+          '<span>ตอบถูก <strong>' +
+          viewerTeam.correctCount +
+          ' ข้อ</strong></span>' +
+          '</div>';
+      }
+
+      let rowsHtml = '';
+      for (let i = 0; i < snapshot.teams.length; i += 1) {
+        const t = snapshot.teams[i];
+        const isOwn = viewerTeam && t.id === viewerTeam.id;
+        const posLabel = t.isFinished
+          ? 'ถึงเส้นชัย (รอบ ' + t.finishedRound + ')'
+          : 'ช่อง ' + t.distance + ' / 32';
+        rowsHtml +=
+          '<tr class="' +
+          (isOwn ? 'own-row' : '') +
+          (t.rank === 1 ? ' winner-row' : '') +
+          '">' +
+          '<td>#' +
+          t.rank +
+          '</td>' +
+          '<td>' +
+          escapeHtml(t.name) +
+          '</td>' +
+          '<td>' +
+          posLabel +
+          '</td>' +
+          '<td>' +
+          t.correctCount +
+          ' ข้อ</td>' +
+          '</tr>';
+      }
+
+      modalHtml =
+        '<div class="center-backdrop" data-role="all-ranks-modal">' +
+        '<div class="results-modal">' +
+        '<div class="results-badge">' +
+        escapeHtml(endBadgeText) +
+        '</div>' +
+        '<h2 class="results-title">' +
+        iconSvg('trophy', 24) +
+        ' ตารางอันดับทั้งหมด (' +
+        totalTeams +
+        ' ทีม)</h2>' +
+        '<p class="results-rule-note">เกณฑ์ตัดสิน: ถึงเส้นชัยก่อน &gt; ช่องไกลกว่า &gt; จำนวนข้อถูก &gt; อันดับร่วม</p>' +
+        ownModalCard +
+        '<div class="results-table-wrap">' +
+        '<table class="results-table">' +
+        '<thead><tr><th>อันดับ</th><th>ทีม</th><th>ตำแหน่ง / เส้นชัย</th><th>ตอบถูก</th></tr></thead>' +
+        '<tbody>' +
+        rowsHtml +
+        '</tbody>' +
+        '</table>' +
+        '</div>' +
+        '<div class="results-actions">' +
+        '<button type="button" class="primary-btn" data-action="close-all-ranks">' +
+        iconSvg('trophy', 20) +
+        ' กลับดูแท่นรางวัล 3D</button>' +
+        '<button type="button" class="ghost-btn" data-action="restart">' +
+        iconSvg('play', 18) +
+        ' กลับหน้าเข้าห้องเรียน</button>' +
+        '</div>' +
+        '</div>' +
+        '</div>';
     }
 
     return (
-      '<div class="center-backdrop">' +
-      '<div class="results-modal">' +
-      '<div class="results-badge">จบการแข่งขันครบ ' +
-      snapshot.totalRounds +
-      ' รอบ</div>' +
-      '<h2 class="results-title">' +
+      '<div class="podium-overlay" data-role="podium-overlay">' +
+      '<div class="podium-top-banner">' +
+      '<div class="podium-title">' +
+      iconSvg('trophy', 26) +
+      '<span>' +
       escapeHtml(titleText) +
-      '</h2>' +
-      '<p class="results-rule-note">เกณฑ์ตัดสิน: ระยะรวมไกลสุด &gt; จำนวนข้อถูก &gt; ชนะร่วม</p>' +
-      ownSummary +
-      '<div class="results-table-wrap">' +
-      '<table class="results-table">' +
-      '<thead><tr><th>อันดับ</th><th>ทีม</th><th>ระยะรวม</th><th>ตอบถูก</th></tr></thead>' +
-      '<tbody>' +
-      rowsHtml +
-      '</tbody>' +
-      '</table>' +
+      '</span>' +
+      iconSvg('sparkle', 22) +
       '</div>' +
-      '<div class="results-actions">' +
-      '<button type="button" class="roll-cta-btn" data-action="restart">กลับหน้าเข้าห้องเรียน</button>' +
+      '<div class="podium-sub-pill">' +
+      '<span>' +
+      escapeHtml(endBadgeText) +
+      '</span>' +
+      '<span>•</span>' +
+      '<strong>ผู้ชนะเลิศ: ' +
+      escapeHtml(shownWinners) +
+      '</strong>' +
       '</div>' +
       '</div>' +
+      '<div class="podium-bottom-dock" data-role="podium-own-rank">' +
+      ownSummaryDockHtml +
+      '<div class="podium-actions">' +
+      '<button type="button" class="podium-all-ranks-btn" data-action="toggle-all-ranks">' +
+      iconSvg('trophy', 18) +
+      ' ดูอันดับทั้งหมด</button>' +
+      '<button type="button" class="primary-btn small" data-action="restart">' +
+      iconSvg('play', 18) +
+      ' กลับหน้าเข้าห้องเรียน</button>' +
+      '</div>' +
+      '</div>' +
+      modalHtml +
       '</div>'
     );
   }

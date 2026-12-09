@@ -1,11 +1,13 @@
-// Entry point หน้าครู (/teacher): สร้างห้อง, เลือก ป.2/ป.3, ดูรหัสห้อง+ลิงก์ LAN, ลบชื่อไม่เหมาะสม, เริ่ม/พักเกม, ดูกระดาน 3D และอันดับ
+// Entry point หน้าครู (/teacher): ตรวจรหัสผ่านที่เซิร์ฟเวอร์, สร้างห้อง, เลือก ป.2/ป.3, ลบชื่อ, คุมเกม, ดูกระดาน 3D (คอมและมือถือแนวตั้ง)
 
-import '@fontsource/kanit/thai-400.css';
-import '@fontsource/kanit/thai-600.css';
-import '@fontsource/kanit/thai-700.css';
-import '@fontsource/kanit/latin-400.css';
-import '@fontsource/kanit/latin-600.css';
-import '@fontsource/kanit/latin-700.css';
+import '@fontsource/mitr/thai-400.css';
+import '@fontsource/mitr/thai-500.css';
+import '@fontsource/mitr/thai-600.css';
+import '@fontsource/mitr/thai-700.css';
+import '@fontsource/mitr/latin-400.css';
+import '@fontsource/mitr/latin-500.css';
+import '@fontsource/mitr/latin-600.css';
+import '@fontsource/mitr/latin-700.css';
 import './styles/main.css';
 
 import { GAME_PHASE } from '../../shared/rules.js';
@@ -20,6 +22,35 @@ import {
 } from './net/wsClient.js';
 
 const TEACHER_SESSION_KEY = 'robo_loop_teacher_session_v1';
+const TEACHER_AUTH_KEY = 'robo_loop_teacher_auth_v1';
+
+function loadSessionAuth() {
+  try {
+    return window.sessionStorage ? window.sessionStorage.getItem(TEACHER_AUTH_KEY) : null;
+  } catch (_err) {
+    return null;
+  }
+}
+
+function saveSessionAuth(token) {
+  try {
+    if (window.sessionStorage && token) {
+      window.sessionStorage.setItem(TEACHER_AUTH_KEY, token);
+    }
+  } catch (_err) {
+    // ละเว้นกรณีถูกปิดใช้งาน
+  }
+}
+
+function clearSessionAuth() {
+  try {
+    if (window.sessionStorage) {
+      window.sessionStorage.removeItem(TEACHER_AUTH_KEY);
+    }
+  } catch (_err) {
+    // ignore
+  }
+}
 
 function getPhaseThai(phase) {
   if (phase === GAME_PHASE.ANSWERING) return 'ช่วงตอบคำถาม (45 วิ)';
@@ -35,6 +66,7 @@ function initTeacherApp() {
   const overlayCanvas = document.getElementById('overlay-canvas');
   const setupOverlay = document.getElementById('teacher-setup-overlay');
   const sidebarEl = document.getElementById('teacher-sidebar');
+  const controlDockEl = document.getElementById('teacher-control-dock');
   const boardBannerEl = document.getElementById('teacher-board-banner');
 
   const elGradeSub = document.getElementById('teacher-grade-sub');
@@ -50,19 +82,21 @@ function initTeacherApp() {
   const btnTags = document.getElementById('btn-teacher-tags');
 
   const gameScene = new GameScene(webglCanvas, overlayCanvas);
-  const teacherPanel = new TeacherPanel(setupOverlay, sidebarEl);
+  const teacherPanel = new TeacherPanel(setupOverlay, sidebarEl, controlDockEl);
 
   let wsStatus = 'connecting';
   let lanInfo = null;
   let roomState = null;
   let savedTeacher = loadSavedSession(TEACHER_SESSION_KEY);
+  let teacherAuthToken = loadSessionAuth();
+  let teacherAuthed = false;
+  let authPending = false;
   let errorMessage = '';
   let noticeMessage = '';
   let showAllTags = true;
   let lastBoardSig = '';
   let autoResumeTried = false;
 
-  // ดึง LAN IP จากเซิร์ฟเวอร์ (ไม่โหลดภายนอก)
   fetch('/api/info')
     .then((r) => (r.ok ? r.json() : null))
     .then((data) => {
@@ -88,14 +122,11 @@ function initTeacherApp() {
       renderPanel();
     },
     onOpen() {
-      if (savedTeacher && savedTeacher.roomCode && savedTeacher.teacherToken) {
-        if (roomState || !autoResumeTried) {
-          autoResumeTried = true;
-          ws.send(MSG.TEACHER_RECONNECT, {
-            roomCode: savedTeacher.roomCode,
-            teacherToken: savedTeacher.teacherToken,
-          });
-        }
+      // ต้องยืนยัน token/รหัสผ่านกับเซิร์ฟเวอร์ก่อนเสมอ ไม่ต่อห้องเดิมอัตโนมัติก่อนผ่านรหัสผ่าน
+      if (teacherAuthToken) {
+        authPending = true;
+        renderPanel();
+        ws.send(MSG.TEACHER_AUTH, { authToken: teacherAuthToken });
       }
     },
     onMessage(msg) {
@@ -109,6 +140,8 @@ function initTeacherApp() {
       lanInfo,
       savedTeacher,
       roomState,
+      teacherAuthed,
+      authPending,
       errorMessage,
       noticeMessage,
     });
@@ -118,7 +151,39 @@ function initTeacherApp() {
     const type = msg.type;
     const p = msg.payload || {};
 
+    if (type === MSG.TEACHER_AUTH_RESULT) {
+      authPending = false;
+      if (p.ok) {
+        teacherAuthed = true;
+        teacherAuthToken = p.authToken;
+        saveSessionAuth(p.authToken);
+        errorMessage = '';
+        if (
+          savedTeacher &&
+          savedTeacher.roomCode &&
+          savedTeacher.teacherToken &&
+          !roomState &&
+          !autoResumeTried
+        ) {
+          autoResumeTried = true;
+          ws.send(MSG.TEACHER_RECONNECT, {
+            roomCode: savedTeacher.roomCode,
+            teacherToken: savedTeacher.teacherToken,
+          });
+        }
+        renderPanel();
+      } else {
+        teacherAuthed = false;
+        teacherAuthToken = null;
+        clearSessionAuth();
+        errorMessage = p.silent ? '' : p.message || 'รหัสผ่านคุณครูไม่ถูกต้อง';
+        renderPanel();
+      }
+      return;
+    }
+
     if (type === MSG.ROOM_CREATED) {
+      teacherAuthed = true;
       errorMessage = '';
       noticeMessage = '';
       savedTeacher = {
@@ -128,6 +193,7 @@ function initTeacherApp() {
       };
       saveSession(TEACHER_SESSION_KEY, savedTeacher);
       renderPanel();
+      requestAnimationFrame(() => gameScene.resize());
       return;
     }
 
@@ -139,7 +205,14 @@ function initTeacherApp() {
     }
 
     if (type === MSG.ACTION_ERROR) {
-      if (p.code === 'INVALID_TEACHER_SESSION') {
+      if (
+        p.code === 'TEACHER_AUTH_REQUIRED' ||
+        p.code === 'TEACHER_PASSWORD_NOT_CONFIGURED'
+      ) {
+        teacherAuthed = false;
+        teacherAuthToken = null;
+        clearSessionAuth();
+      } else if (p.code === 'INVALID_TEACHER_SESSION') {
         clearSession(TEACHER_SESSION_KEY);
         savedTeacher = null;
         roomState = null;
@@ -157,8 +230,10 @@ function initTeacherApp() {
       errorMessage = '';
       noticeMessage = p.message || 'ปิดห้องและลบข้อมูลในหน่วยความจำเรียบร้อยแล้ว';
       boardBannerEl.style.display = 'none';
+      gameScene.setMode('board');
       gameScene.syncActors([], true);
       renderPanel();
+      requestAnimationFrame(() => gameScene.resize());
     }
   }
 
@@ -166,7 +241,6 @@ function initTeacherApp() {
     renderPanel();
     if (!roomState) return;
 
-    // ซิงก์กระดาน 3D
     if (!roomState.game) {
       const lobbyActors = [];
       const teamByMember = new Map();
@@ -185,14 +259,14 @@ function initTeacherApp() {
           name: pl.name,
           characterId: pl.characterId,
           teamId: t ? t.id : 'solo-' + pl.id,
-          lane: t ? t.lane : 0,
           distance: 0,
           isDisconnected: !pl.connected,
         });
       }
       const sig = lobbyActors
-        .map((a) => a.id + ':' + a.characterId + ':' + a.lane + ':' + (a.isDisconnected ? 1 : 0))
+        .map((a) => a.id + ':' + a.characterId + ':' + (a.isDisconnected ? 1 : 0))
         .join('|');
+      gameScene.setMode('board');
       if (sig !== lastBoardSig) {
         lastBoardSig = sig;
         gameScene.syncActors(lobbyActors, true);
@@ -209,8 +283,26 @@ function initTeacherApp() {
     }
 
     const snap = roomState.game;
+    if (snap.phase === GAME_PHASE.FINISHED) {
+      gameScene.setMode('podium', { teams: snap.teams, actors: snap.actors });
+    } else {
+      gameScene.setMode('board');
+    }
     const boardSig = snap.actors
-      .map((a) => a.id + ':' + a.distance + ':' + a.characterId + ':' + (a.isDisconnected ? 1 : 0))
+      .map(
+        (a) =>
+          a.id +
+          ':' +
+          a.distance +
+          ':' +
+          a.characterId +
+          ':' +
+          (a.isDisconnected ? 1 : 0) +
+          ':' +
+          (a.isLeader ? 1 : 0) +
+          ':' +
+          (a.animMood || 'idle')
+      )
       .join('|');
     if (boardSig !== lastBoardSig) {
       const first = lastBoardSig === '';
@@ -228,18 +320,20 @@ function initTeacherApp() {
       'rp-timer' +
       (snap.phaseRemainingSec <= 10 && snap.phase !== GAME_PHASE.FINISHED ? ' urgent' : '');
 
-    // แถบสถานะบนกระดานครู (แจ้งพักเกม หรือแจ้งผู้ชนะเมื่อจบ 20 รอบ)
     if (snap.paused) {
       boardBannerEl.style.display = 'block';
       boardBannerEl.className = 'teacher-board-banner paused';
-      boardBannerEl.textContent = 'พักเกมชั่วคราว — กด "เล่นเกมต่อ" ด้านขวาเพื่อเดินเวลาต่อ';
+      boardBannerEl.textContent = 'พักเกมชั่วคราว — กด "เล่นต่อ" เพื่อเดินเวลาต่อ';
     } else if (snap.phase === GAME_PHASE.FINISHED) {
       const winnerNames = snap.teams.filter((t) => t.rank === 1).map((t) => t.name);
+      const shownNames =
+        winnerNames.length > 3
+          ? winnerNames.slice(0, 3).join(', ') + ' (+อีก ' + (winnerNames.length - 3) + ' ทีม)'
+          : winnerNames.join(', ');
       boardBannerEl.style.display = 'block';
       boardBannerEl.className = 'teacher-board-banner finished';
       boardBannerEl.textContent =
-        (snap.isJointWin ? 'จบเกม! ชนะร่วม: ' : 'จบเกม! ผู้ชนะเลิศ: ') +
-        winnerNames.join(', ');
+        (snap.isJointWin ? 'จบเกม! ชนะร่วม: ' : 'จบเกม! ผู้ชนะเลิศ: ') + shownNames;
     } else {
       boardBannerEl.style.display = 'none';
     }
@@ -249,10 +343,25 @@ function initTeacherApp() {
     onDraftChanged() {
       renderPanel();
     },
+    onSubmitPassword(password) {
+      authPending = true;
+      errorMessage = '';
+      noticeMessage = '';
+      renderPanel();
+      ws.send(MSG.TEACHER_AUTH, { password });
+    },
+    onLogoutTeacher() {
+      clearSessionAuth();
+      teacherAuthToken = null;
+      teacherAuthed = false;
+      errorMessage = '';
+      noticeMessage = 'ออกจากโหมดคุณครูแล้ว';
+      renderPanel();
+    },
     onCreateRoom(grade) {
       errorMessage = '';
       noticeMessage = '';
-      ws.send(MSG.TEACHER_CREATE_ROOM, { grade });
+      ws.send(MSG.TEACHER_CREATE_ROOM, { grade, authToken: teacherAuthToken });
     },
     onResumeRoom() {
       if (savedTeacher) {
@@ -282,6 +391,9 @@ function initTeacherApp() {
     onResumeGame() {
       ws.send(MSG.TEACHER_RESUME_GAME, {});
     },
+    onEndGame() {
+      ws.send(MSG.TEACHER_END_GAME, {});
+    },
     onCloseRoom() {
       ws.send(MSG.TEACHER_CLOSE_ROOM, {});
     },
@@ -290,7 +402,7 @@ function initTeacherApp() {
   gameScene.setPerfCallback((snap) => {
     elPerfFps.textContent = snap.fps + '/' + snap.avgFps;
     elPerfTris.textContent = snap.triangles.toLocaleString('th-TH');
-    elPerfCalls.textContent = snap.drawCalls + '/70';
+    elPerfCalls.textContent = snap.drawCalls + '/' + snap.maxDrawCalls;
     elPerfGl.textContent = snap.isWebGL1 ? 'WebGL 1' : 'WebGL 2';
   });
 
@@ -300,42 +412,10 @@ function initTeacherApp() {
     btnTags.textContent = showAllTags ? 'ป้ายชื่อ: แสดงทั้งหมด' : 'ป้ายชื่อ: ซ่อนป้ายชื่อ';
   });
 
-  // ระบบสลับแท็บบนมือถือแนวตั้ง (<= 900px): ค่าเริ่มต้นเปิดแผงควบคุมและพัก WebGL เพื่อประหยัดแบต
-  const btnMtabCtrl = document.getElementById('btn-mtab-ctrl');
-  const btnMtabBoard = document.getElementById('btn-mtab-board');
-  let mobileViewMode = 'ctrl'; // 'ctrl' | 'board'
-
-  function applyMobileViewMode() {
-    const isMobile = window.innerWidth <= 900;
-    if (!isMobile) {
-      document.body.classList.remove('mobile-view-board');
-      gameScene.setPausedForView(false);
-      return;
-    }
-    const showBoard = mobileViewMode === 'board';
-    document.body.classList.toggle('mobile-view-board', showBoard);
-    if (btnMtabCtrl) btnMtabCtrl.classList.toggle('active', !showBoard);
-    if (btnMtabBoard) btnMtabBoard.classList.toggle('active', showBoard);
-    gameScene.setPausedForView(!showBoard);
-  }
-
-  if (btnMtabCtrl) {
-    btnMtabCtrl.addEventListener('click', () => {
-      mobileViewMode = 'ctrl';
-      applyMobileViewMode();
-    });
-  }
-  if (btnMtabBoard) {
-    btnMtabBoard.addEventListener('click', () => {
-      mobileViewMode = 'board';
-      applyMobileViewMode();
-    });
-  }
-  window.addEventListener('resize', applyMobileViewMode);
+  window.addEventListener('resize', () => gameScene.resize());
 
   renderPanel();
   gameScene.start();
-  applyMobileViewMode();
   ws.connect();
 }
 

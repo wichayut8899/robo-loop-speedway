@@ -90,12 +90,44 @@ for (let i = 0; i < distHtmlCss.length; i += 1) {
 
 const distAssets = walkFiles(path.join(distDir, 'assets'));
 assert.ok(
-  distAssets.some((f) => f.includes('kanit-thai') && f.endsWith('.woff2')),
-  'ต้องมีฟอนต์ภาษาไทย Local (.woff2) อยู่ใน dist/client/assets'
+  distAssets.some((f) => f.includes('mitr-thai') && f.endsWith('.woff2')),
+  'ต้องมีฟอนต์ภาษาไทย Mitr แบบ Local (.woff2) อยู่ใน dist/client/assets'
 );
 assert.ok(
   distAssets.some((f) => f.includes('questions') && f.endsWith('.svg')),
   'ต้องมีภาพประกอบคำถาม Local อยู่ใน dist/client/assets/questions'
 );
 
-console.log('PASS [Compatibility & Offline LAN Audit]: Node 18, Chrome 109, Three.js 0.162.0, WebGL 1, ไร้ CDN ผ่านครบ');
+// 6) ตรวจห้ามใช้ emoji ในโค้ด UI ฝั่งไคลเอนต์ (Windows 8.1 แสดงไม่สวย ต้องใช้ SVG แทน)
+const emojiRe = /[\u2600-\u27BF\u{1F000}-\u{1FAFF}]/u;
+const uiFiles = [
+  ...walkFiles(path.join(ROOT, 'client/src'), ['.js', '.css']),
+  path.join(ROOT, 'client/index.html'),
+  path.join(ROOT, 'client/teacher.html'),
+];
+for (let i = 0; i < uiFiles.length; i += 1) {
+  const txt = fs.readFileSync(uiFiles[i], 'utf8');
+  assert.equal(
+    emojiRe.test(txt),
+    false,
+    'พบ emoji ในไฟล์ UI (ต้องใช้ไอคอน SVG แทน): ' + uiFiles[i]
+  );
+}
+
+// 7) ตรวจห้ามมีรหัสผ่านหน้าครูแบบ hardcode อยู่ในโค้ดเซิร์ฟเวอร์ (ต้องอ่านจาก process.env.TEACHER_PASSWORD เท่านั้น)
+const serverFiles = walkFiles(path.join(ROOT, 'server'), ['.js']);
+for (let i = 0; i < serverFiles.length; i += 1) {
+  const txt = fs.readFileSync(serverFiles[i], 'utf8');
+  assert.equal(
+    txt.indexOf('DEFAULT_TEACHER_PASSWORD'),
+    -1,
+    'ห้ามมี DEFAULT_TEACHER_PASSWORD ในโค้ดเซิร์ฟเวอร์: ' + serverFiles[i]
+  );
+  assert.equal(
+    /teacherPassword\s*[:=]\s*['"][^'"]+['"]/i.test(txt),
+    false,
+    'พบรหัสผ่านแบบ hardcode ในโค้ดเซิร์ฟเวอร์: ' + serverFiles[i]
+  );
+}
+
+console.log('PASS [Compatibility & Offline LAN Audit]: Node 18, Chrome 109, Three.js 0.162.0, WebGL 1, ฟอนต์ Mitr, ไร้ CDN, ไร้ Emoji, ไร้รหัสผ่าน hardcode ผ่านครบ');

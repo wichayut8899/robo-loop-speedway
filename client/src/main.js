@@ -1,12 +1,14 @@
 // Entry point ฝั่งนักเรียน (ออนไลน์ผ่าน WebSocket): เข้าห้อง > เลือกตัวละคร > จับคู่ > รอ > เล่น > ผล
 // รองรับการหลุดแล้วกลับเข้าจากเครื่องเดิมอัตโนมัติ (ตำแหน่งคงอยู่)
 
-import '@fontsource/kanit/thai-400.css';
-import '@fontsource/kanit/thai-600.css';
-import '@fontsource/kanit/thai-700.css';
-import '@fontsource/kanit/latin-400.css';
-import '@fontsource/kanit/latin-600.css';
-import '@fontsource/kanit/latin-700.css';
+import '@fontsource/mitr/thai-400.css';
+import '@fontsource/mitr/thai-500.css';
+import '@fontsource/mitr/thai-600.css';
+import '@fontsource/mitr/thai-700.css';
+import '@fontsource/mitr/latin-400.css';
+import '@fontsource/mitr/latin-500.css';
+import '@fontsource/mitr/latin-600.css';
+import '@fontsource/mitr/latin-700.css';
 import './styles/main.css';
 
 import { GAME_PHASE } from '../../shared/rules.js';
@@ -62,6 +64,7 @@ function initStudentApp() {
   const elPerfTris = document.getElementById('perf-tris');
   const elPerfCalls = document.getElementById('perf-calls');
   const elPerfGl = document.getElementById('perf-gl');
+  const elPerfQuality = document.getElementById('perf-quality');
   const elPerfActors = document.getElementById('perf-actors');
 
   const btnToggleTags = document.getElementById('btn-toggle-tags');
@@ -163,6 +166,7 @@ function initStudentApp() {
         studentScreens.resetToJoin();
         questionPanel.mountEl.innerHTML = '';
         questionPanel.lastRenderKey = '';
+        gameScene.setMode('board');
       }
       errorMessage = p.message || 'ไม่สามารถดำเนินการได้';
       renderLobby();
@@ -178,6 +182,7 @@ function initStudentApp() {
       studentScreens.resetToJoin();
       questionPanel.mountEl.innerHTML = '';
       questionPanel.lastRenderKey = '';
+      gameScene.setMode('board');
       gameScene.syncActors([], true);
       renderLobby();
       return;
@@ -192,6 +197,7 @@ function initStudentApp() {
       studentScreens.resetToJoin();
       questionPanel.mountEl.innerHTML = '';
       questionPanel.lastRenderKey = '';
+      gameScene.setMode('board');
       gameScene.syncActors([], true);
       renderLobby();
     }
@@ -220,12 +226,13 @@ function initStudentApp() {
           name: pl.name,
           characterId: pl.characterId,
           teamId: t ? t.id : 'solo-' + pl.id,
-          lane: t ? t.lane : 0,
           distance: 0,
           isDisconnected: !pl.connected,
         });
       }
       const myTeam = teamByMember.get(roomState.viewerPlayerId);
+      gameScene.setMode('board');
+      gameScene.setPausedForView(false);
       gameScene.setOwnTeamId(myTeam ? myTeam.id : null);
       gameScene.syncActors(lobbyActors, true);
       elGradeSub.textContent =
@@ -235,10 +242,36 @@ function initStudentApp() {
 
     // ช่วงกำลังเล่นหรือจบเกม
     const snap = roomState.game;
+    const isFinished = snap.phase === GAME_PHASE.FINISHED;
+    // หยุดวาดฉาก 3D ช่วงแสดงคำถามและเฉลย เพื่อประหยัด CPU/GPU บนเครื่องนักเรียน i3-2100 (แต่เปิดวาด 3D เต็มที่เมื่อถึงฉากโพเดียมจบเกม!)
+    const shouldPause3D =
+      !isFinished &&
+      !snap.paused &&
+      (snap.phase === GAME_PHASE.ANSWERING || snap.phase === GAME_PHASE.REVEAL);
+    gameScene.setPausedForView(shouldPause3D);
     gameScene.setOwnTeamId(snap.viewerTeamId);
 
+    if (isFinished) {
+      gameScene.setMode('podium', { teams: snap.teams, actors: snap.actors });
+    } else {
+      gameScene.setMode('board');
+    }
+
     const boardSig = snap.actors
-      .map((a) => a.id + ':' + a.distance + ':' + a.characterId + ':' + (a.isDisconnected ? 1 : 0))
+      .map(
+        (a) =>
+          a.id +
+          ':' +
+          a.distance +
+          ':' +
+          a.characterId +
+          ':' +
+          (a.isDisconnected ? 1 : 0) +
+          ':' +
+          (a.isLeader ? 1 : 0) +
+          ':' +
+          (a.animMood || 'idle')
+      )
       .join('|');
     if (boardSig !== lastBoardSig) {
       const isFirst = lastBoardSig === '';
@@ -264,16 +297,20 @@ function initStudentApp() {
     }
     if (viewerTeam) {
       elTeamName.textContent = viewerTeam.name;
-      elLap.textContent = 'รอบที่ ' + viewerTeam.lap;
+      elLap.textContent = viewerTeam.isFinished
+        ? 'เส้นชัยรอบ ' + viewerTeam.finishedRound
+        : 'ถูก ' + viewerTeam.correctCount + ' ข้อ';
       elTile.textContent =
         viewerTeam.distance === 0
-          ? 'จุดเริ่มต้น (ช่อง 12)'
-          : 'ช่อง ' + viewerTeam.tileNumber + ' (รวม ' + viewerTeam.distance + ')';
+          ? 'จุดเริ่มต้น (0/32)'
+          : viewerTeam.isFinished
+          ? 'ช่อง 32 (เส้นชัย!)'
+          : 'ช่อง ' + viewerTeam.distance + ' / 32';
       elRank.textContent = viewerTeam.rank + ' / ' + snap.teams.length;
     }
 
     const lbSig = snap.teams
-      .map((t) => t.id + ':' + t.rank + ':' + t.distance + ':' + t.correctCount)
+      .map((t) => t.id + ':' + t.rank + ':' + t.distance + ':' + t.finishedRound + ':' + t.correctCount)
       .join('|');
     if (lbSig !== lastLbSig) {
       lastLbSig = lbSig;
@@ -282,6 +319,9 @@ function initStudentApp() {
         const t = snap.teams[i];
         const li = document.createElement('li');
         li.className = 'lb-item' + (t.id === snap.viewerTeamId ? ' own' : '');
+        const statText = t.isFinished
+          ? 'เส้นชัย (รอบ ' + t.finishedRound + ')'
+          : 'ช่อง ' + t.distance + '/32';
         li.innerHTML =
           '<div class="lb-left">' +
           '<span class="lb-rank">' +
@@ -291,11 +331,9 @@ function initStudentApp() {
           t.name +
           '</span>' +
           '</div>' +
-          '<span class="lb-stat">รอบ ' +
-          t.lap +
-          ' • ' +
-          t.distance +
-          ' ช่อง</span>';
+          '<span class="lb-stat">' +
+          statText +
+          '</span>';
         elLbList.appendChild(li);
       }
     }
@@ -364,23 +402,33 @@ function initStudentApp() {
       studentScreens.resetToJoin();
       questionPanel.mountEl.innerHTML = '';
       questionPanel.lastRenderKey = '';
+      gameScene.setMode('board');
+      gameScene.setPausedForView(false);
       gameScene.syncActors([], true);
       renderLobby();
     },
   });
 
   gameScene.setPerfCallback((snap) => {
-    elPerfFps.textContent = snap.fps + ' / ' + snap.avgFps;
-    elPerfMs.textContent = snap.frameMs + ' ms';
-    elPerfTris.textContent = snap.triangles.toLocaleString('th-TH') + ' / 60,000';
+    elPerfFps.textContent = snap.renderPaused ? 'พักช่วงคำถาม' : snap.fps + ' / ' + snap.avgFps;
+    elPerfMs.textContent = snap.renderPaused ? '0 ms' : snap.frameMs + ' ms';
+    elPerfTris.textContent =
+      snap.triangles.toLocaleString('th-TH') + ' / ' + snap.maxTriangles.toLocaleString('th-TH');
     elPerfTris.className = snap.trisPass ? 'ok' : 'warn';
-    elPerfCalls.textContent = snap.drawCalls + ' / 70';
+    elPerfCalls.textContent = snap.drawCalls + ' / ' + snap.maxDrawCalls;
     elPerfCalls.className = snap.callsPass ? 'ok' : 'warn';
     elPerfGl.textContent = snap.isWebGL1 ? 'WebGL 1 (ผ่าน)' : 'WebGL 2';
     elPerfGl.className = snap.isWebGL1 ? 'ok' : 'warn';
+    if (elPerfQuality) {
+      elPerfQuality.textContent = snap.qualityLabel || 'เต็มรูปแบบ';
+      elPerfQuality.className = snap.qualityLevel === 0 ? 'ok' : 'warn';
+    }
     elPerfActors.textContent = snap.actorCount + ' ตัว';
 
-    if (snap.allBudgetPass) {
+    if (snap.renderPaused) {
+      elPerfStatus.textContent = 'พัก 3D ช่วงคำถาม';
+      elPerfStatus.className = 'badge-pill pass';
+    } else if (snap.allBudgetPass) {
       elPerfStatus.textContent = 'ผ่านเกณฑ์';
       elPerfStatus.className = 'badge-pill pass';
     } else {

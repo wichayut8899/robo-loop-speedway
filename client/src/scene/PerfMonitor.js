@@ -1,6 +1,13 @@
-// ตัววัดประสิทธิภาพแบบเรียลไทม์: FPS, Frame Time, Triangles (<= 60,000), Draw Calls (<= 70), WebGL 1
+// ตัววัดประสิทธิภาพแบบเรียลไทม์: FPS, Frame Time, Triangles (<= 160,000), Draw Calls (<= 130), WebGL 1, และระดับคุณภาพ
 
 import { PERF_BUDGET } from '../../../shared/constants.js';
+
+export const QUALITY_LEVELS = Object.freeze([
+  { level: 0, label: 'เต็มรูปแบบ', outline: true, decorations: true, antialias: true },
+  { level: 1, label: 'ลดขั้น 1: ปิดเส้นขอบตัวละคร', outline: false, decorations: true, antialias: true },
+  { level: 2, label: 'ลดขั้น 2: ปิดของตกแต่ง', outline: false, decorations: false, antialias: true },
+  { level: 3, label: 'ลดขั้น 3: ปิดขอบเนียน', outline: false, decorations: false, antialias: false },
+]);
 
 export class PerfMonitor {
   constructor(renderer, rendererInfo) {
@@ -16,6 +23,16 @@ export class PerfMonitor {
     this.actorCount = 0;
     this.fpsSamples = [];
     this.onUpdate = null;
+    this.qualityLevel = 0;
+    this.renderPaused = false;
+  }
+
+  setRenderer(renderer, rendererInfo) {
+    this.renderer = renderer;
+    this.rendererInfo = rendererInfo || {};
+    this.fpsSamples = [];
+    this.frameCount = 0;
+    this.windowStart = performance.now();
   }
 
   setUpdateCallback(fn) {
@@ -24,6 +41,30 @@ export class PerfMonitor {
 
   setActorCount(count) {
     this.actorCount = count;
+  }
+
+  setQualityLevel(level) {
+    this.qualityLevel = Math.max(0, Math.min(QUALITY_LEVELS.length - 1, level));
+    this.fpsSamples = [];
+    this._emitSnapshot();
+  }
+
+  setRenderPaused(paused) {
+    this.renderPaused = Boolean(paused);
+    if (!this.renderPaused) {
+      this.windowStart = performance.now();
+      this.lastFrameTime = this.windowStart;
+      this.frameCount = 0;
+    }
+    this._emitSnapshot();
+  }
+
+  _emitSnapshot() {
+    const snapshot = this.getSnapshot();
+    window.__ROBO_PERF__ = snapshot;
+    if (this.onUpdate) {
+      this.onUpdate(snapshot);
+    }
   }
 
   /**
@@ -49,13 +90,7 @@ export class PerfMonitor {
       }
       this.frameCount = 0;
       this.windowStart = now;
-
-      const snapshot = this.getSnapshot();
-      // เผยค่าบน window เพื่อการตรวจสอบและทดสอบอัตโนมัติ
-      window.__ROBO_PERF__ = snapshot;
-      if (this.onUpdate) {
-        this.onUpdate(snapshot);
-      }
+      this._emitSnapshot();
     }
   }
 
@@ -73,6 +108,7 @@ export class PerfMonitor {
     const trisPass = this.triangles <= PERF_BUDGET.MAX_TRIANGLES;
     const callsPass = this.drawCalls <= PERF_BUDGET.MAX_DRAW_CALLS;
     const webgl1Pass = !this.rendererInfo.isWebGL2;
+    const qInfo = QUALITY_LEVELS[this.qualityLevel] || QUALITY_LEVELS[0];
 
     return {
       fps: this.fps,
@@ -88,7 +124,14 @@ export class PerfMonitor {
       glVersion: this.rendererInfo.glVersion || 'unknown',
       glRenderer: this.rendererInfo.glRenderer || 'unknown',
       pixelRatio: this.rendererInfo.pixelRatio || 1,
+      antialias: this.rendererInfo.antialias !== false,
       actorCount: this.actorCount,
+      qualityLevel: qInfo.level,
+      qualityLabel: qInfo.label,
+      outlineEnabled: qInfo.outline,
+      decorationsEnabled: qInfo.decorations,
+      antialiasEnabled: qInfo.antialias,
+      renderPaused: this.renderPaused,
       allBudgetPass: trisPass && callsPass && webgl1Pass,
     };
   }

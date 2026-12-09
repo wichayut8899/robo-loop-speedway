@@ -1,5 +1,5 @@
-// ป้ายชื่อภาษาไทย 30 ตัวละครบน 2D Canvas Overlay (0 WebGL Draw Calls + สระ/วรรณยุกต์ไทยคมชัด)
-// รองรับการไฮไลต์ทีมตัวเองและช่วยขยับป้ายที่ซ้อนกันในแนวตั้งให้อ่านได้ครบ
+// ป้ายชื่อขนาดเล็กบนหัวตัวละครจิบิ (0 WebGL Draw Calls + สระ/วรรณยุกต์ไทยคมชัด)
+// วาดมงกุฎอันดับ 1 และดาวทีมตัวเองด้วยเส้นเวกเตอร์บน Canvas 2D (ไม่ใช้ emoji เพื่อความสวยงามบน Windows 8.1)
 
 import * as THREE from 'three';
 
@@ -20,6 +20,51 @@ function drawRoundedRect(ctx, x, y, w, h, r) {
   ctx.closePath();
 }
 
+/**
+ * วาดไอคอนมงกุฎทองแบบเวกเตอร์ขนาดเล็กสำหรับอันดับ 1
+ */
+function drawMiniCrown(ctx, cx, cy, size) {
+  const w = size;
+  const h = size * 0.72;
+  const x0 = cx - w * 0.5;
+  const y0 = cy + h * 0.48;
+  ctx.beginPath();
+  ctx.moveTo(x0, y0);
+  ctx.lineTo(x0 - w * 0.06, y0 - h * 0.85);
+  ctx.lineTo(x0 + w * 0.26, y0 - h * 0.35);
+  ctx.lineTo(cx, y0 - h);
+  ctx.lineTo(x0 + w * 0.74, y0 - h * 0.35);
+  ctx.lineTo(x0 + w * 1.06, y0 - h * 0.85);
+  ctx.lineTo(x0 + w, y0);
+  ctx.closePath();
+  ctx.fillStyle = '#fbbf24';
+  ctx.fill();
+  ctx.lineWidth = 1.1;
+  ctx.strokeStyle = '#92400e';
+  ctx.stroke();
+}
+
+/**
+ * วาดไอคอนดาวเวกเตอร์ขนาดเล็กสำหรับทีมตัวเอง
+ */
+function drawMiniStar(ctx, cx, cy, outerR, innerR) {
+  ctx.beginPath();
+  for (let i = 0; i < 10; i += 1) {
+    const a = (i * Math.PI) / 5 - Math.PI / 2;
+    const r = i % 2 === 0 ? outerR : innerR;
+    const px = cx + Math.cos(a) * r;
+    const py = cy + Math.sin(a) * r;
+    if (i === 0) ctx.moveTo(px, py);
+    else ctx.lineTo(px, py);
+  }
+  ctx.closePath();
+  ctx.fillStyle = '#f59e0b';
+  ctx.fill();
+  ctx.lineWidth = 1;
+  ctx.strokeStyle = '#78350f';
+  ctx.stroke();
+}
+
 export class NameTagOverlay {
   constructor(canvas) {
     this.canvas = canvas;
@@ -28,7 +73,6 @@ export class NameTagOverlay {
     this.height = 1;
     this.dpr = 1;
     this.showAllTags = true;
-    this.lastDrawTime = 0;
   }
 
   resize(width, height, dpr) {
@@ -46,8 +90,8 @@ export class NameTagOverlay {
   }
 
   /**
-   * วาดป้ายชื่อตัวละครทั้งหมดโดยแปลงพิกัด 3D -> 2D
-   * actors: [{ id, name, teamId, color, isOwnTeam, isActiveResponder, isDisconnected, worldPos }]
+   * วาดป้ายชื่อขนาดเล็กเหนือหัวจิบิทุกตัวโดยแปลงพิกัด 3D -> 2D
+   * actors: [{ id, name, teamId, color, isOwnTeam, isLeader, animMood, isDisconnected, worldPos }]
    */
   render(camera, actors) {
     const ctx = this.ctx;
@@ -68,9 +112,9 @@ export class NameTagOverlay {
 
     for (let i = 0; i < actors.length; i += 1) {
       const a = actors[i];
-      if (!this.showAllTags && !a.isOwnTeam) continue;
+      if (!this.showAllTags && !a.isOwnTeam && !a.isLeader && !a.isPodium) continue;
 
-      tempVec.set(a.worldPos.x, a.worldPos.y + 1.18, a.worldPos.z);
+      tempVec.set(a.worldPos.x, a.worldPos.y, a.worldPos.z);
       tempVec.project(camera);
 
       // ข้ามถ้าอยู่หลังกล้อง
@@ -79,30 +123,51 @@ export class NameTagOverlay {
       const sx = tempVec.x * halfW + halfW;
       const sy = -tempVec.y * halfH + halfH;
 
-      const labelText = a.isOwnTeam ? '★ ' + a.name : a.name;
-      const fontSize = a.isOwnTeam ? 13 : 11;
-      ctx.font = (a.isOwnTeam ? '700 ' : '600 ') + fontSize + 'px Kanit, "Leelawadee UI", Tahoma, sans-serif';
+      const labelText = a.isOwnTeam ? a.name + ' (เรา)' : a.name;
+      const isSpecial = a.isOwnTeam || a.isLeader || a.isPodium;
+      const fontSize = a.isPodium
+        ? a.isLeader
+          ? 13.5
+          : 12.5
+        : a.isOwnTeam
+        ? 11.5
+        : a.isLeader
+        ? 11
+        : 10;
+      ctx.font = (isSpecial ? '700 ' : '600 ') + fontSize + 'px Mitr, "Leelawadee UI", Tahoma, sans-serif';
       const textWidth = ctx.measureText(labelText).width;
-      const padX = a.isOwnTeam ? 9 : 6;
-      const dotSpace = 11;
-      const boxW = Math.ceil(textWidth + padX * 2 + dotSpace);
-      const boxH = a.isOwnTeam ? 24 : 19;
+
+      const leftIconW = a.isLeader ? 15 : a.isOwnTeam ? 13 : a.isPodium ? 11 : 9;
+      const padLeft = a.isPodium ? 6 : 5;
+      const padRight = a.isPodium ? 7 : 6;
+      const boxW = Math.ceil(textWidth + padLeft + leftIconW + padRight);
+      const boxH = a.isPodium
+        ? a.isLeader
+          ? 23
+          : 21
+        : a.isOwnTeam
+        ? 19
+        : a.isLeader
+        ? 18
+        : 16;
 
       projected.push({
         actor: a,
         labelText,
         fontSize,
+        leftIconW,
+        padLeft,
         anchorX: sx,
         anchorY: sy,
         x: sx - boxW * 0.5,
-        y: sy - boxH - 4,
+        y: sy - boxH - 2,
         w: boxW,
         h: boxH,
-        priority: a.isOwnTeam ? 2 : 1,
+        priority: a.isOwnTeam ? 3 : a.isLeader ? 2 : 1,
       });
     }
 
-    // จัดเรียงและแยกป้ายที่ทับกันเบา ๆ (O(n^2) สำหรับ n <= 30 รวดเร็วมาก < 0.1 ms)
+    // จัดเรียงและเลี่ยงการซ้อนทับกันเบา ๆ (O(n^2) สำหรับ n <= 30 รวดเร็วมาก)
     projected.sort((a, b) => {
       if (a.priority !== b.priority) return b.priority - a.priority;
       return a.anchorY - b.anchorY;
@@ -111,28 +176,25 @@ export class NameTagOverlay {
     const placed = [];
     for (let i = 0; i < projected.length; i += 1) {
       const item = projected[i];
-      // จำกัดให้อยู่ในกรอบจอ
       item.x = Math.max(4, Math.min(this.width - item.w - 4, item.x));
       item.y = Math.max(4, Math.min(this.height - item.h - 4, item.y));
 
-      // ถ้าป้ายชนกับป้ายที่วางแล้ว ให้เลื่อนขึ้นหรือลงอย่างนุ่มนวล
-      for (let attempt = 0; attempt < 8; attempt += 1) {
+      for (let attempt = 0; attempt < 6; attempt += 1) {
         let overlaps = false;
         for (let j = 0; j < placed.length; j += 1) {
           const p = placed[j];
           if (
             item.x < p.x + p.w + 2 &&
             item.x + item.w + 2 > p.x &&
-            item.y < p.y + p.h + 2 &&
-            item.y + item.h + 2 > p.y
+            item.y < p.y + p.h + 1 &&
+            item.y + item.h + 1 > p.y
           ) {
             overlaps = true;
-            // สลับทิศเลื่อนขึ้น/ลงเพื่อไม่ให้ป้ายลอยไกลจากตัวหุ่นเกินไป
             const step = (Math.floor(attempt / 2) + 1) * (item.h + 2);
             const dir = attempt % 2 === 0 ? -1 : 1;
             item.y = Math.max(
               4,
-              Math.min(this.height - item.h - 4, item.anchorY - item.h - 4 + dir * step)
+              Math.min(this.height - item.h - 4, item.anchorY - item.h - 2 + dir * step)
             );
             break;
           }
@@ -142,63 +204,82 @@ export class NameTagOverlay {
       placed.push(item);
     }
 
-    // วาดป้ายคนอื่นก่อน แล้วค่อยวาดทีมตัวเองทับด้านบนสุด
+    // วาดป้ายทั่วไปก่อน แล้วค่อยวาดอันดับ 1 และทีมตัวเองไว้ด้านบนสุด
     placed.sort((a, b) => a.priority - b.priority);
 
     for (let i = 0; i < placed.length; i += 1) {
       const item = placed[i];
       const a = item.actor;
 
-      // เส้นชี้บาง ๆ ถ้าป้ายถูกเลื่อนออกจากหัวหุ่นเกิน 10 px
-      const centerX = item.x + item.w * 0.5;
-      const bottomY = item.y + item.h;
-      const dist = Math.hypot(centerX - item.anchorX, bottomY - item.anchorY);
-      if (dist > 10) {
-        ctx.strokeStyle = a.isOwnTeam ? 'rgba(250, 204, 21, 0.9)' : 'rgba(15, 23, 42, 0.35)';
-        ctx.lineWidth = a.isOwnTeam ? 2 : 1;
-        ctx.beginPath();
-        ctx.moveTo(item.anchorX, item.anchorY);
-        ctx.lineTo(centerX, bottomY);
-        ctx.stroke();
-      }
-
-      // พื้นหลังและกรอบป้าย
-      drawRoundedRect(ctx, item.x, item.y, item.w, item.h, 8);
+      // พื้นหลังและกรอบป้ายขนาดกะทัดรัด
+      drawRoundedRect(ctx, item.x, item.y, item.w, item.h, 9);
       if (a.isOwnTeam) {
         ctx.fillStyle = '#fef08a';
         ctx.fill();
-        ctx.lineWidth = 2.2;
-        ctx.strokeStyle = '#b45309';
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = '#d97706';
+        ctx.stroke();
+      } else if (a.isLeader) {
+        ctx.fillStyle = '#fffbeb';
+        ctx.fill();
+        ctx.lineWidth = 1.8;
+        ctx.strokeStyle = '#f59e0b';
         ctx.stroke();
       } else if (a.isDisconnected) {
-        ctx.fillStyle = 'rgba(226, 232, 240, 0.82)';
+        ctx.fillStyle = 'rgba(226, 232, 240, 0.85)';
         ctx.fill();
         ctx.lineWidth = 1;
         ctx.strokeStyle = '#94a3b8';
         ctx.stroke();
       } else {
-        ctx.fillStyle = 'rgba(255, 255, 255, 0.9)';
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.92)';
         ctx.fill();
         ctx.lineWidth = 1.2;
-        ctx.strokeStyle = 'rgba(30, 41, 59, 0.45)';
+        ctx.strokeStyle = 'rgba(74, 42, 85, 0.42)';
         ctx.stroke();
       }
 
-      // จุดสีประจำหุ่น
-      ctx.beginPath();
-      ctx.arc(item.x + 8, item.y + item.h * 0.5, a.isOwnTeam ? 4.2 : 3.5, 0, Math.PI * 2);
-      ctx.fillStyle = a.color || '#3b82f6';
-      ctx.fill();
+      // ไอคอนด้านซ้าย: มงกุฎ (อันดับ 1) / ดาว (ทีมเรา) / จุดสีเสื้อ (ทั่วไป)
+      const iconCenterX = item.x + item.padLeft + item.leftIconW * 0.42;
+      const midY = item.y + item.h * 0.5;
+      if (a.isLeader) {
+        drawMiniCrown(ctx, iconCenterX, midY, 9.5);
+      } else if (a.isOwnTeam) {
+        drawMiniStar(ctx, iconCenterX, midY, 4.6, 2.1);
+      } else {
+        ctx.beginPath();
+        ctx.arc(iconCenterX, midY, 3.1, 0, Math.PI * 2);
+        ctx.fillStyle = a.color || '#3b82f6';
+        ctx.fill();
+      }
 
       // ข้อความชื่อเล่นภาษาไทย
       ctx.font =
-        (a.isOwnTeam ? '700 ' : '600 ') +
+        (a.isOwnTeam || a.isLeader || a.isPodium ? '700 ' : '600 ') +
         item.fontSize +
-        'px Kanit, "Leelawadee UI", Tahoma, sans-serif';
+        'px Mitr, "Leelawadee UI", Tahoma, sans-serif';
       ctx.textAlign = 'left';
       ctx.textBaseline = 'middle';
-      ctx.fillStyle = a.isOwnTeam ? '#78350f' : a.isDisconnected ? '#64748b' : '#0f172a';
-      ctx.fillText(item.labelText, item.x + 15, item.y + item.h * 0.5 + 0.5);
+      ctx.fillStyle = a.isOwnTeam ? '#78350f' : a.isDisconnected ? '#64748b' : '#2b1b3d';
+      ctx.fillText(item.labelText, item.x + item.padLeft + item.leftIconW, midY + 0.5);
+
+      // สัญลักษณ์ "?" กะทัดรัดข้างป้ายเวลาตัวละครกำลังทำท่างง (ตอบผิด/โดนบั๊ก)
+      if (a.animMood === 'confused') {
+        const bx = item.x + item.w + 7;
+        const by = item.y + 4;
+        ctx.beginPath();
+        ctx.arc(bx, by, 7, 0, Math.PI * 2);
+        ctx.fillStyle = '#fff1f2';
+        ctx.fill();
+        ctx.lineWidth = 1.4;
+        ctx.strokeStyle = '#e11d48';
+        ctx.stroke();
+        ctx.font = '700 10px Kanit, Arial, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillStyle = '#be123c';
+        ctx.fillText('?', bx, by + 0.5);
+      }
     }
 
     ctx.restore();

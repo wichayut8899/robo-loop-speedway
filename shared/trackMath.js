@@ -1,187 +1,239 @@
-// คณิตศาสตร์เส้นทางสนาม 12 ช่อง 3 ลู่ และการจัดตำแหน่ง 30 ตัวละครไม่ให้ซ้อนกัน
-// เขียนด้วย Pure JS เพื่อใช้ได้ทั้งในเบราว์เซอร์ (Chrome 109) และชุดทดสอบบน Node 18+
+// คณิตศาสตร์สนามทางคดแบบงู 4 แถว × 8 ช่อง (รวม 32 ช่อง) + จุดเริ่มต้น (ช่อง 0) และปราสาทเส้นชัย (ช่อง 32)
+// อ้างอิงพิกัดจาก mockup.js และจัดตำแหน่งสูงสุด 30 ตัวละครไม่ให้ทับกันในทุกช่อง
 
-import { GAME_CONFIG, distanceToTileNumber } from './constants.js';
+import { GAME_CONFIG, clampBoardPosition } from './constants.js';
 
-export const TRACK_DIMS = Object.freeze({
-  STRAIGHT_HALF: 7.0,
-  STRAIGHT_LENGTH: 14.0,
-  R_MID: 7.4,
-  LANE_WIDTH: 2.0,
-  LANE_OFFSETS: Object.freeze([-2.0, 0.0, 2.0]), // ลู่ 0 (ใน), ลู่ 1 (กลาง), ลู่ 2 (นอก)
-  TRACK_TOP_Y: 0.22,
-  ROBOT_RADIUS: 0.28, // รัศมีแนวนอนของตัวหุ่นยนต์ (เส้นผ่านศูนย์กลาง 0.56)
+export const BOARD_DIMS = Object.freeze({
+  ROWS: GAME_CONFIG.SNAKE_ROWS, // 4 แถว
+  COLS: GAME_CONFIG.SNAKE_COLS, // 8 ช่องต่อแถว
+  TILE_SPACING_X: 2.7,
+  START_X: -9.45,
+  ROW_Z: Object.freeze([6.3, 2.2, -1.9, -6.0]),
+  TILE_W: 2.25,
+  TILE_D: 2.05,
+  TILE_TOP_Y: 0.34,
+  START_PAD_X: -12.15,
+  START_PAD_Z: 6.3,
+  ACTOR_RADIUS: 0.28, // รัศมีแนวนอนสำหรับตรวจการไม่ซ้อนทับ (เส้นผ่านศูนย์กลาง 0.56)
 });
 
-export const CURVE_LENGTH = Math.PI * TRACK_DIMS.R_MID;
-export const TRACK_PERIMETER = 2 * TRACK_DIMS.STRAIGHT_LENGTH + 2 * CURVE_LENGTH;
-export const TILE_ARC_LENGTH = TRACK_PERIMETER / GAME_CONFIG.TILES_PER_LAP;
-
-export function wrapS(s) {
-  const m = s % TRACK_PERIMETER;
-  return m < 0 ? m + TRACK_PERIMETER : m;
-}
+// ค่าคงที่เดิมที่โค้ดส่วนอื่นอ้างอิงชื่อไว้
+export const TRACK_DIMS = Object.freeze({
+  TRACK_TOP_Y: BOARD_DIMS.TILE_TOP_Y,
+  ROBOT_RADIUS: BOARD_DIMS.ACTOR_RADIUS,
+});
 
 /**
- * คำนวณพิกัด (x, z), เวกเตอร์ทิศเดิน (tx, tz) และเวกเตอร์ชี้ด้านนอก (nx, nz)
- * จากระยะตามเส้นกลางสนาม s (0 = กึ่งกลางทางตรงล่าง จุดเริ่มต้น/ช่อง 12, เดินทวนเข็มนาฬิกา)
- * และระยะเยื้องรัศมี radialOffset (ลบ = เข้าด้านใน, บวก = ออกด้านนอก)
+ * สร้างรายการพิกัดกึ่งกลางของช่อง 1..32 แบบทางงู 4 แถว × 8 ช่อง:
+ * แถว 0 (ล่าง, z=6.3): ช่อง 1 -> 8 (ซ้ายไปขวา)
+ * แถว 1 (z=2.2):       ช่อง 9 -> 16 (ขวาไปซ้าย)
+ * แถว 2 (z=-1.9):      ช่อง 17 -> 24 (ซ้ายไปขวา)
+ * แถว 3 (บน, z=-6.0):  ช่อง 25 -> 32 (ขวาไปซ้าย, ช่อง 32 = ปราสาทเส้นชัย)
  */
-export function sampleTrackPoint(sRaw, radialOffset) {
-  const s = wrapS(sRaw);
-  const offset = radialOffset || 0;
-  const h = TRACK_DIMS.STRAIGHT_HALF;
-  const rMid = TRACK_DIMS.R_MID;
-  const r = rMid + offset;
-
-  const seg1End = h;
-  const seg2End = seg1End + CURVE_LENGTH;
-  const seg3End = seg2End + TRACK_DIMS.STRAIGHT_LENGTH;
-  const seg4End = seg3End + CURVE_LENGTH;
-
-  if (s < seg1End) {
-    // ทางตรงล่าง ซีกขวา (เดินไปทาง +X)
-    return { x: s, z: r, tx: 1, tz: 0, nx: 0, nz: 1 };
+export function buildSnakeTiles() {
+  const tiles = [];
+  for (let r = 0; r < BOARD_DIMS.ROWS; r += 1) {
+    const z = BOARD_DIMS.ROW_Z[r];
+    const reverse = r % 2 === 1;
+    for (let i = 0; i < BOARD_DIMS.COLS; i += 1) {
+      const col = reverse ? BOARD_DIMS.COLS - 1 - i : i;
+      const x = BOARD_DIMS.START_X + col * BOARD_DIMS.TILE_SPACING_X;
+      const tileNumber = r * BOARD_DIMS.COLS + i + 1;
+      tiles.push({
+        tileNumber,
+        row: r,
+        col,
+        x,
+        z,
+      });
+    }
   }
+  return tiles;
+}
 
-  if (s < seg2End) {
-    // โค้งขวา (ทวนเข็มจากล่างไปบน)
-    const u = (s - seg1End) / rMid;
-    const theta = Math.PI * 0.5 - u;
-    const cosT = Math.cos(theta);
-    const sinT = Math.sin(theta);
+export const SNAKE_TILES = Object.freeze(buildSnakeTiles());
+
+/**
+ * คืนพิกัดกึ่งกลาง (x, y, z) และมุมหันหน้า (yaw) ของตำแหน่ง 0..32
+ * position = 0 คือจุดเริ่มต้นด้านซ้ายของช่อง 1
+ */
+export function getTileWorldPoint(position) {
+  const pos = clampBoardPosition(position);
+  if (pos === 0) {
     return {
-      x: h + r * cosT,
-      z: r * sinT,
-      tx: sinT,
-      tz: -cosT,
-      nx: cosT,
-      nz: sinT,
+      tileNumber: 0,
+      x: BOARD_DIMS.START_PAD_X,
+      y: BOARD_DIMS.TILE_TOP_Y,
+      z: BOARD_DIMS.START_PAD_Z,
+      yaw: Math.PI * 0.5, // หันหน้าไปทางช่อง 1 (+X)
     };
   }
 
-  if (s < seg3End) {
-    // ทางตรงบน (เดินไปทาง -X)
-    const d = s - seg2End;
-    return { x: h - d, z: -r, tx: -1, tz: 0, nx: 0, nz: -1 };
+  const tile = SNAKE_TILES[pos - 1];
+  let yaw = 0;
+  if (pos < GAME_CONFIG.FINISH_TILE) {
+    const nextTile = SNAKE_TILES[pos];
+    yaw = Math.atan2(nextTile.x - tile.x, nextTile.z - tile.z);
+  } else {
+    // ช่อง 32 (เส้นชัย): หันหน้าหากล้อง (+Z) เพื่อดีใจ
+    yaw = 0;
   }
 
-  if (s < seg4End) {
-    // โค้งซ้าย (ทวนเข็มจากบนลงล่าง)
-    const u = (s - seg3End) / rMid;
-    const theta = -Math.PI * 0.5 - u;
-    const cosT = Math.cos(theta);
-    const sinT = Math.sin(theta);
-    return {
-      x: -h + r * cosT,
-      z: r * sinT,
-      tx: sinT,
-      tz: -cosT,
-      nx: cosT,
-      nz: sinT,
-    };
-  }
-
-  // ทางตรงล่าง ซีกซ้าย (เดินไปทาง +X เข้าหาจุดเริ่มต้น)
-  const d = s - seg4End;
-  return { x: -h + d, z: r, tx: 1, tz: 0, nx: 0, nz: 1 };
-}
-
-/**
- * ระยะ s กึ่งกลางของช่องหมายเลข tileNumber (1..12)
- * ช่อง 12 อยู่ที่ s = 0 (จุดเริ่มต้น/เส้นชัย)
- */
-export function getTileCenterS(tileNumber) {
-  const n = ((tileNumber % GAME_CONFIG.TILES_PER_LAP) + GAME_CONFIG.TILES_PER_LAP) % GAME_CONFIG.TILES_PER_LAP;
-  return n * TILE_ARC_LENGTH;
-}
-
-/**
- * ช่วง [startS, endS] ของช่องหมายเลข 1..12 (อาจมี startS < 0 สำหรับช่อง 12 ซึ่ง sampleTrackPoint wrap ให้อัตโนมัติ)
- */
-export function getTileSRange(tileNumber) {
-  const center = getTileCenterS(tileNumber);
   return {
-    centerS: center,
-    startS: center - TILE_ARC_LENGTH * 0.5,
-    endS: center + TILE_ARC_LENGTH * 0.5,
+    tileNumber: pos,
+    x: tile.x,
+    y: BOARD_DIMS.TILE_TOP_Y,
+    z: tile.z,
+    yaw,
   };
 }
 
 /**
- * คำนวณพิกัดจัดวางแบบไม่ซ้อนกันสำหรับตัวละครทั้งหมดบนสนาม
- * รับรายการตัวละคร: [{ id, teamId, lane (0..2), distance (>=0) }, ...]
- * คืน Map<id, { x, y, z, yaw, tileNumber, lane, s, radialOffset }>
+ * คำนวณพิกัดจุดเริ่มต้น (ช่อง 0) แบบไม่ทับกันสำหรับตัวละครจิบิ 1..30 ตัว
+ * - 1 ตัว: ยืนบนแท่นจุดเริ่มด้านซ้ายของช่อง 1 (ขนาดใหญ่เด่น)
+ * - 2..4 ตัว: ยืนบนแท่นจุดเริ่มแบบกระจายไม่ชนกัน
+ * - 5..30 ตัว: จัดแถวสมดุลเต็มลานเริ่มต้นด้านหน้า (z = 8.05..9.50)
+ */
+function computeStartSlotPosition(idx, count) {
+  if (count === 1) {
+    return { x: BOARD_DIMS.START_PAD_X, y: BOARD_DIMS.TILE_TOP_Y, z: BOARD_DIMS.START_PAD_Z, scale: 1.0 };
+  }
+  if (count === 2) {
+    const dx = idx === 0 ? -0.52 : 0.52;
+    return {
+      x: BOARD_DIMS.START_PAD_X + dx,
+      y: BOARD_DIMS.TILE_TOP_Y,
+      z: BOARD_DIMS.START_PAD_Z,
+      scale: 0.82,
+    };
+  }
+  if (count <= 4) {
+    const offsets = [
+      [-0.56, -0.5],
+      [0.56, -0.5],
+      [-0.56, 0.5],
+      [0.56, 0.5],
+    ];
+    const o = offsets[idx];
+    return {
+      x: BOARD_DIMS.START_PAD_X + o[0],
+      y: BOARD_DIMS.TILE_TOP_Y,
+      z: BOARD_DIMS.START_PAD_Z + o[1],
+      scale: 0.72,
+    };
+  }
+
+  // จัดลานหน้าแถวแรกให้กระจายสมดุลเต็มความกว้างลานเขียว (2 แถว สูงสุดแถวละ 15 ตัว)
+  const rows = count <= 10 ? 1 : 2;
+  const cols = Math.ceil(count / rows);
+  const row = Math.floor(idx / cols);
+  const col = idx % cols;
+  const itemsInRow = row === rows - 1 ? count - row * cols : cols;
+
+  const stepX = itemsInRow <= 1 ? 0 : Math.min(2.35, 23.0 / (itemsInRow - 1));
+  const rowWidth = (itemsInRow - 1) * stepX;
+  const x = -rowWidth * 0.5 + col * stepX;
+  const z = rows === 1 ? 8.75 : row === 0 ? 8.05 : 9.5;
+  const scale = count <= 14 ? 0.92 : count <= 22 ? 0.84 : 0.72;
+  return { x, y: 0.14, z, scale };
+}
+
+/**
+ * คำนวณพิกัดย่อยภายในช่อง 1..32 แบบไม่ให้ตัวละครจิบิทับกันแม้มีทีมคู่ (2 ตัว) หรือหลายทีมยืนช่องเดียวกัน
+ */
+function computeTileSubSlot(tileCenter, idx, count) {
+  if (count === 1) {
+    return { x: tileCenter.x, y: BOARD_DIMS.TILE_TOP_Y, z: tileCenter.z + 0.12, scale: 1.0 };
+  }
+  if (count === 2) {
+    // ทีมคู่ 2 ตัว หรือ 2 ทีมเดี่ยวบนช่องเดียวกัน: ยืนเคียงข้างกันชัดเจนไม่ซ้อนทับ
+    const dx = idx === 0 ? -0.56 : 0.56;
+    return { x: tileCenter.x + dx, y: BOARD_DIMS.TILE_TOP_Y, z: tileCenter.z + 0.1, scale: 0.82 };
+  }
+  if (count <= 4) {
+    const col = idx % 2;
+    const row = Math.floor(idx / 2);
+    const dx = col === 0 ? -0.58 : 0.58;
+    const dz = row === 0 ? -0.46 : 0.52;
+    return { x: tileCenter.x + dx, y: BOARD_DIMS.TILE_TOP_Y, z: tileCenter.z + dz, scale: 0.72 };
+  }
+  if (count <= 9) {
+    const cols = 3;
+    const rows = Math.ceil(count / cols);
+    const row = Math.floor(idx / cols);
+    const col = idx % cols;
+    const itemsInRow = row === rows - 1 ? count - row * cols : cols;
+    const dx = itemsInRow === 1 ? 0 : (col - (itemsInRow - 1) * 0.5) * 0.78;
+    const dz = rows === 1 ? 0 : (row - (rows - 1) * 0.5) * 0.74;
+    return { x: tileCenter.x + dx, y: BOARD_DIMS.TILE_TOP_Y, z: tileCenter.z + dz, scale: 0.62 };
+  }
+
+  // กรณีหนักสุด (> 9 ตัวบนช่องเดียวกัน เช่น การทดสอบความเครียด): จัดกริดขยายให้ระยะทุกคู่ >= 0.78
+  const cols = Math.ceil(Math.sqrt(count));
+  const rows = Math.ceil(count / cols);
+  const row = Math.floor(idx / cols);
+  const col = idx % cols;
+  const itemsInRow = row === rows - 1 ? count - row * cols : cols;
+  const step = 0.8;
+  const dx = (col - (itemsInRow - 1) * 0.5) * step;
+  const dz = (row - (rows - 1) * 0.5) * step;
+  return { x: tileCenter.x + dx, y: BOARD_DIMS.TILE_TOP_Y, z: tileCenter.z + dz, scale: 0.56 };
+}
+
+/**
+ * คำนวณพิกัดจัดวางแบบไม่ซ้อนกันสำหรับตัวละครทั้งหมดบนสนาม 32 ช่อง
+ * รับรายการตัวละคร: [{ id, teamId, distance (0..32) }, ...]
+ * คืน Map<id, { x, y, z, yaw, tileNumber, scale, crowdCount }>
  */
 export function computeNonOverlappingLayout(actors) {
   const groups = new Map();
 
   for (let i = 0; i < actors.length; i += 1) {
     const actor = actors[i];
-    const tileNumber = distanceToTileNumber(actor.distance);
-    const lane = Math.max(0, Math.min(GAME_CONFIG.LANE_COUNT - 1, actor.lane || 0));
-    const key = tileNumber + ':' + lane;
-    let list = groups.get(key);
+    const tileNumber = clampBoardPosition(actor.distance);
+    let list = groups.get(tileNumber);
     if (!list) {
       list = [];
-      groups.set(key, list);
+      groups.set(tileNumber, list);
     }
     list.push(actor);
   }
 
   const result = new Map();
 
-  groups.forEach((list, key) => {
-    // เรียงลำดับให้คงที่ตาม teamId และ id เพื่อให้เพื่อนร่วมทีมคู่ยืนใกล้กันและไม่กระโดดสลับช่อง
+  groups.forEach((list, tileNumber) => {
+    // เรียงลำดับตาม teamId และ id ให้เพื่อนร่วมทีมคู่ยืนข้างกันและตำแหน่งเสถียร
     const sorted = list.slice().sort((a, b) => {
       if (a.teamId !== b.teamId) return String(a.teamId).localeCompare(String(b.teamId));
       return String(a.id).localeCompare(String(b.id));
     });
 
-    const parts = key.split(':');
-    const tileNumber = Number(parts[0]);
-    const lane = Number(parts[1]);
+    const basePt = getTileWorldPoint(tileNumber);
     const count = sorted.length;
-    const centerS = getTileCenterS(tileNumber);
-    const baseRadial = TRACK_DIMS.LANE_OFFSETS[lane];
-
-    let rows = 1;
-    let cols = count;
-    if (count > 3) {
-      rows = 2;
-      cols = Math.ceil(count / 2);
-    }
-
-    // ระยะเยื้องตามยาวของช่อง: ใช้ 78% ของความยาวช่องเพื่อไม่ชนขอบช่องถัดไป
-    const alongSpan = cols <= 2 ? 0.34 : cols === 3 ? 0.56 : 0.78;
-    const rowSpread = rows === 1 ? 0 : 0.44; // ห่างกัน 0.88 หน่วย > เส้นผ่านศูนย์กลางหุ่น 0.56
 
     for (let idx = 0; idx < count; idx += 1) {
       const actor = sorted[idx];
-      const row = Math.floor(idx / cols);
-      const col = idx % cols;
+      const pos =
+        tileNumber === 0
+          ? computeStartSlotPosition(idx, count)
+          : computeTileSubSlot(basePt, idx, count);
 
-      // แถวที่สองอาจมีจำนวนน้อยกว่าแถวแรก ให้จัดกึ่งกลางแถวนั้น
-      const itemsInThisRow = row === rows - 1 ? count - row * cols : cols;
-      const colSpanFactor = itemsInThisRow === 1 ? 0 : (col / (itemsInThisRow - 1) - 0.5) * alongSpan;
-      const rowOffset = rows === 1 ? 0 : (row === 0 ? -rowSpread : rowSpread);
-
-      const sPos = wrapS(centerS + colSpanFactor * TILE_ARC_LENGTH);
-      const radialOffset = baseRadial + rowOffset;
-      const pt = sampleTrackPoint(sPos, radialOffset);
-
-      // หันหน้าหุ่นไปตามทิศการเดินของสนาม
-      const yaw = Math.atan2(pt.tx, pt.tz);
+      // บนกระดานลูกกวาดหันหน้าเฉียงหากล้องเล็กน้อยตามแนว mockup.js เพื่อเห็นหน้าตาน่ารักชัด
+      const yaw =
+        tileNumber === 0
+          ? -pos.x * 0.02
+          : tileNumber === GAME_CONFIG.FINISH_TILE
+          ? 0
+          : -pos.x * 0.025;
 
       result.set(actor.id, {
-        x: pt.x,
-        y: TRACK_DIMS.TRACK_TOP_Y,
-        z: pt.z,
+        x: pos.x,
+        y: pos.y,
+        z: pos.z,
         yaw,
         tileNumber,
-        lane,
-        s: sPos,
-        radialOffset,
+        scale: pos.scale,
+        crowdCount: count,
       });
     }
   });
