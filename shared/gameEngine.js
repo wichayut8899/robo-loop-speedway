@@ -1,11 +1,11 @@
-// เครื่องยนต์เกมแบบ Authoritative สำหรับ Robo-Loop Speedway
-// ใช้โค้ดเดียวกันทั้งฝั่งเซิร์ฟเวอร์ (Node 18+) และโหมดจำลอง/ชุดทดสอบ (Chrome 109 / Node)
-// คุมเวลา 20 รอบ × 75 วิ (ตอบ 45 / เฉลย 15 / ทอยและเดิน 10 / เปลี่ยนรอบ 5), พักเกม, ลูกเต๋า, คำตอบ, ตำแหน่ง
+// เครื่องยนต์เกมแบบ Authoritative สำหรับ Robo-Loop Speedway (ส่วน A: สนามงู 32 ช่อง)
+// คุมเวลาไม่เกิน 20 รอบ × 75 วิ (ตอบ 45 / เฉลย 15 / ทอยและเดิน 10 / เปลี่ยนรอบ 5)
+// จบเกมเมื่อครบ 20 รอบ หรือทุกทีมถึงเส้นชัย (ช่อง 32) หรือครูกดจบ
 
 import {
   GAME_CONFIG,
   TILE_TYPE,
-  distanceToLap,
+  clampBoardPosition,
   distanceToTileNumber,
   getTileTypeAtDistance,
 } from './constants.js';
@@ -14,6 +14,7 @@ import {
   ANSWER_STATUS,
   SPECIAL_EFFECT,
   rollDice1To3,
+  shuffleQuestionChoices,
   computeTeamRankings,
   computeBottomHalfTeamIds,
   resolveEffectiveResponder,
@@ -21,19 +22,11 @@ import {
 } from './rules.js';
 
 export class GameEngine {
-  /**
-   * @param {object} opts
-   * @param {string} opts.grade - 'ป.2' | 'ป.3'
-   * @param {Array} opts.questions - รายการคำถาม 3 ตัวเลือก
-   * @param {Array} opts.players - [{ id, name, characterId, connected }]
-   * @param {Array} opts.teams - [{ id, name, memberIds, lane? }]
-   * @param {Function} [opts.rng] - ฟังก์ชันสุ่ม 0..1 (ดีฟอลต์ Math.random)
-   * @param {Function} [opts.onEvent] - callback รับเหตุการณ์เกม
-   */
   constructor(opts) {
     this.grade = opts.grade || 'ป.2';
     this.questions = Array.isArray(opts.questions) ? opts.questions.slice() : [];
     this.rng = typeof opts.rng === 'function' ? opts.rng : Math.random;
+    this.shuffleRng = typeof opts.shuffleRng === 'function' ? opts.shuffleRng : Math.random;
     this.onEvent = typeof opts.onEvent === 'function' ? opts.onEvent : null;
 
     this.playersById = new Map();
@@ -54,16 +47,25 @@ export class GameEngine {
     const initTeams = Array.isArray(opts.teams) ? opts.teams : [];
     for (let i = 0; i < initTeams.length; i += 1) {
       const t = initTeams[i];
-      const lane =
-        typeof t.lane === 'number' ? t.lane % GAME_CONFIG.LANE_COUNT : i % GAME_CONFIG.LANE_COUNT;
+      const initDist = clampBoardPosition(typeof t.distance === 'number' ? t.distance : 0);
+      const alreadyFin =
+        t.finishedRound !== undefined && t.finishedRound !== null
+          ? t.finishedRound
+          : initDist >= GAME_CONFIG.FINISH_TILE
+          ? 0
+          : null;
+      const initCorrect = typeof t.correctCount === 'number' ? Math.max(0, t.correctCount) : 0;
+
       const teamObj = {
         id: t.id,
         name: t.name,
         memberIds: t.memberIds.slice(),
         type: t.memberIds.length >= 2 ? 'pair' : 'solo',
-        lane,
-        distance: typeof t.distance === 'number' ? Math.max(0, t.distance) : 0,
-        correctCount: typeof t.correctCount === 'number' ? Math.max(0, t.correctCount) : 0,
+        distance: initDist,
+        correctCount: initCorrect,
+        finishedRound: alreadyFin,
+        finishCorrectCount: alreadyFin !== null ? initCorrect : null,
+        postFinishCorrectCount: 0,
         turnIndex: typeof t.turnIndex === 'number' ? t.turnIndex : 0,
       };
       this.teams.push(teamObj);
@@ -85,7 +87,8 @@ export class GameEngine {
     this.phaseRemainingMs = 0;
     this.autoRollDone = false;
     this.currentQuestion = null;
-    this.roundTeamStates = new Map(); // teamId -> per-round state
+    this.endReason = null; // 'max_rounds' | 'all_finished' | 'teacher_ended'
+    this.roundTeamStates = new Map();
     this.history = [];
   }
 
@@ -95,9 +98,6 @@ export class GameEngine {
     }
   }
 
-  /**
-   * เริ่มเกม (ต้องมีอย่างน้อย 2 ทีม และมีคำถามอย่างน้อย 1 ข้อ; เมื่อเริ่มแล้วล็อกทีมทันที)
-   */
   startGame() {
     if (this.phase !== GAME_PHASE.LOBBY) {
       return { ok: false, error: 'เกมได้เริ่มไปแล้ว' };
@@ -105,7 +105,10 @@ export class GameEngine {
     if (this.teams.length < GAME_CONFIG.MIN_TEAMS) {
       return { ok: false, error: 'ต้องมีอย่างน้อย 2 ทีมจึงจะเริ่มเกมได้' };
     }
-    if (this.playersById.size < GAME_CONFIG.MIN_PLAYERS || this.playersById.size > GAME_CONFIG.MAX_PLAYERS) {
+    if (
+      this.playersById.size < GAME_CONFIG.MIN_PLAYERS ||
+      this.playersById.size > GAME_CONFIG.MAX_PLAYERS
+    ) {
       return { ok: false, error: 'จำนวนผู้เล่นต้องอยู่ระหว่าง 2–30 คน' };
     }
     if (this.questions.length === 0) {
@@ -114,6 +117,7 @@ export class GameEngine {
 
     this.teamsLocked = true;
     this.paused = false;
+    this.endReason = null;
     this._beginRound(1);
     return { ok: true };
   }
@@ -136,8 +140,20 @@ export class GameEngine {
   }
 
   /**
-   * อัปเดตสถานะการเชื่อมต่อของผู้เล่น (รองรับหลุด/ต่อใหม่จากเครื่องเดิมได้ตลอดเกม)
+   * ครูกดจบเกมและประกาศผลทันที (กติกาส่วน A: จบเมื่อครบ 20 รอบ หรือทุกทีมถึงเส้นชัย หรือครูกดจบ)
    */
+  endGameNow(reason) {
+    if (this.phase === GAME_PHASE.LOBBY) {
+      return { ok: false, error: 'เกมยังไม่เริ่ม' };
+    }
+    if (this.phase === GAME_PHASE.FINISHED) {
+      return { ok: true };
+    }
+    this.paused = false;
+    this._enterFinishedPhase(reason || 'teacher_ended');
+    return { ok: true };
+  }
+
   setPlayerConnected(playerId, connected) {
     const player = this.playersById.get(playerId);
     if (!player) return { ok: false, error: 'ไม่พบผู้เล่น' };
@@ -150,13 +166,31 @@ export class GameEngine {
     return { ok: true };
   }
 
-  /**
-   * คืนผู้มีสิทธิ์ตอบ/ทอยของทีมในขณะนี้
-   */
   getTeamEffectiveResponder(teamId) {
     const team = this.teamsById.get(teamId);
     if (!team) return null;
     return resolveEffectiveResponder(team, this.playersById);
+  }
+
+  _allTeamsFinished() {
+    if (this.teams.length === 0) return false;
+    for (let i = 0; i < this.teams.length; i += 1) {
+      if (this.teams[i].finishedRound === null) return false;
+    }
+    return true;
+  }
+
+  _enterFinishedPhase(reason) {
+    this.phase = GAME_PHASE.FINISHED;
+    this.phaseDurationMs = 0;
+    this.phaseRemainingMs = 0;
+    this.endReason = reason;
+    const finalRankings = computeTeamRankings(this.teams);
+    this._emit('GAME_FINISHED', {
+      reason,
+      winners: finalRankings.winners.map((t) => t.id),
+      isJointWin: finalRankings.isJointWin,
+    });
   }
 
   _beginRound(roundNum) {
@@ -165,22 +199,16 @@ export class GameEngine {
     this.phaseDurationMs = GAME_CONFIG.PHASE_SECONDS.ANSWERING * 1000;
     this.phaseRemainingMs = this.phaseDurationMs;
     this.autoRollDone = false;
-    this.currentQuestion = this.questions[(roundNum - 1) % this.questions.length];
+    const baseQuestion = this.questions[(roundNum - 1) % this.questions.length];
+    this.currentQuestion = shuffleQuestionChoices(baseQuestion, this.shuffleRng);
 
-    // บันทึกระยะเริ่มต้นรอบเพื่อใช้ตัดสิน "ทีมครึ่งหลัง" และ "ช่องที่ยืนตอนตอบ"
-    const teamsWithStart = [];
-    for (let i = 0; i < this.teams.length; i += 1) {
-      teamsWithStart.push({
-        id: this.teams[i].id,
-        distanceAtRoundStart: this.teams[i].distance,
-      });
-    }
-    const bottomHalfSet = computeBottomHalfTeamIds(teamsWithStart);
+    // คำนวณ "ทีมครึ่งหลังของอันดับ" จากอันดับอย่างเป็นทางการ ณ ต้นรอบ
+    const bottomHalfSet = computeBottomHalfTeamIds(this.teams);
 
     this.roundTeamStates.clear();
     for (let i = 0; i < this.teams.length; i += 1) {
       const team = this.teams[i];
-      const startDistance = team.distance;
+      const startDistance = clampBoardPosition(team.distance);
       const startTileNumber = distanceToTileNumber(startDistance);
       const startTileType = getTileTypeAtDistance(startDistance);
 
@@ -189,6 +217,7 @@ export class GameEngine {
         startDistance,
         startTileNumber,
         startTileType,
+        alreadyFinishedAtRoundStart: team.finishedRound !== null,
         isBottomHalf: bottomHalfSet.has(team.id),
         submittedChoice: null,
         submittedByPlayerId: null,
@@ -208,7 +237,7 @@ export class GameEngine {
   }
 
   /**
-   * ส่งคำตอบจากผู้เล่น (ช่วง ANSWERING เท่านั้น, ตรวจสิทธิ์ผู้ตอบของทีมคู่/เดี่ยวอย่างเคร่งครัด)
+   * ส่งคำตอบ (ทีมที่ถึงเส้นชัยแล้วก็ยังส่งคำตอบต่อได้ แต่ไม่มีผลต่อตำแหน่งและอันดับ)
    */
   submitAnswer(playerId, choiceIndex) {
     if (this.paused) {
@@ -267,7 +296,12 @@ export class GameEngine {
       if (rs.submittedChoice === null) {
         rs.answerStatus = ANSWER_STATUS.TIMEOUT;
       } else if (rs.answerStatus === ANSWER_STATUS.CORRECT) {
-        team.correctCount += 1;
+        if (team.finishedRound !== null) {
+          // ถึงเส้นชัยแล้ว: ตอบต่อได้ แต่ไม่เปลี่ยนอันดับ (ไม่แก้ correctCount ที่ใช้จัดอันดับ)
+          team.postFinishCorrectCount += 1;
+        } else {
+          team.correctCount += 1;
+        }
       }
     }
 
@@ -282,13 +316,20 @@ export class GameEngine {
     this.phaseRemainingMs = this.phaseDurationMs;
     this.autoRollDone = false;
 
-    // ทีมที่ไม่ได้ตอบถูก หรือทีมที่หลุดทั้งหมด ประมวลผลตำแหน่งทันที (เช่น ขัดข้อง -1 หรืออยู่ที่เดิม)
+    // ทีมที่ถึงเส้นชัยแล้ว, ทีมที่ไม่ได้ตอบถูก, หรือทีมที่หลุดทั้งหมด ประมวลผลทันที
     for (let i = 0; i < this.teams.length; i += 1) {
       const team = this.teams[i];
       const rs = this.roundTeamStates.get(team.id);
       const responder = resolveEffectiveResponder(team, this.playersById);
 
-      if (responder.allDisconnected) {
+      if (rs.alreadyFinishedAtRoundStart) {
+        this._applyTeamMove(team, rs, {
+          isTeamDisconnected: false,
+          diceRoll: null,
+          autoRolled: false,
+          rolledByPlayerId: null,
+        });
+      } else if (responder.allDisconnected) {
         this._applyTeamMove(team, rs, {
           isTeamDisconnected: true,
           diceRoll: null,
@@ -313,6 +354,7 @@ export class GameEngine {
 
     const moveResult = evaluateTeamRoundMovement({
       startDistance: rs.startDistance,
+      alreadyFinished: rs.alreadyFinishedAtRoundStart,
       isTeamDisconnected: Boolean(opts.isTeamDisconnected),
       answerStatus: rs.answerStatus,
       diceRoll: opts.diceRoll,
@@ -326,6 +368,10 @@ export class GameEngine {
     rs.moveApplied = true;
 
     team.distance = moveResult.endDistance;
+    if (moveResult.reachedFinishThisRound && team.finishedRound === null) {
+      team.finishedRound = this.round;
+      team.finishCorrectCount = team.correctCount;
+    }
 
     this._emit('TEAM_MOVED', {
       teamId: team.id,
@@ -335,9 +381,6 @@ export class GameEngine {
     return moveResult;
   }
 
-  /**
-   * กดทอยลูกเต๋า 1–3 ด้วยตนเองในช่วง ROLL_AND_MOVE (สำหรับทีมที่ตอบถูกและเป็นตาของผู้เล่นคนนั้น)
-   */
   rollDice(playerId) {
     if (this.paused) {
       return { ok: false, error: 'เกมกำลังพักอยู่' };
@@ -357,6 +400,10 @@ export class GameEngine {
     const team = this.teamsById.get(player.teamId);
     const rs = this.roundTeamStates.get(team.id);
     if (!rs) return { ok: false, error: 'ไม่พบสถานะรอบของทีม' };
+
+    if (rs.alreadyFinishedAtRoundStart) {
+      return { ok: false, error: 'ทีมของคุณถึงเส้นชัยแล้ว ไม่ต้องทอยลูกเต๋า' };
+    }
 
     const responder = resolveEffectiveResponder(team, this.playersById);
     if (responder.activePlayerId !== playerId) {
@@ -381,9 +428,6 @@ export class GameEngine {
     return { ok: true, diceRoll: dice, moveResult };
   }
 
-  /**
-   * ทอยอัตโนมัติสำหรับทุกทีมที่ตอบถูกแต่ยังไม่กดทอยเมื่อถึงเส้นตาย (วินาทีที่ 6 ของช่วง 10 วิ)
-   */
   _triggerAutoRolls() {
     if (this.autoRollDone) return;
     this.autoRollDone = true;
@@ -394,7 +438,14 @@ export class GameEngine {
       if (rs.moveApplied) continue;
 
       const responder = resolveEffectiveResponder(team, this.playersById);
-      if (responder.allDisconnected) {
+      if (rs.alreadyFinishedAtRoundStart) {
+        this._applyTeamMove(team, rs, {
+          isTeamDisconnected: false,
+          diceRoll: null,
+          autoRolled: false,
+          rolledByPlayerId: null,
+        });
+      } else if (responder.allDisconnected) {
         this._applyTeamMove(team, rs, {
           isTeamDisconnected: true,
           diceRoll: null,
@@ -414,14 +465,12 @@ export class GameEngine {
   }
 
   _enterTransitionPhase() {
-    // ตรวจสอบให้แน่ใจว่าทุกทีมประมวลผลการเดินครบแล้ว
     this._triggerAutoRolls();
 
     this.phase = GAME_PHASE.TRANSITION;
     this.phaseDurationMs = GAME_CONFIG.PHASE_SECONDS.TRANSITION * 1000;
     this.phaseRemainingMs = this.phaseDurationMs;
 
-    // เก็บบันทึกสรุปรอบเพื่อการตรวจสอบ/ดีบัก
     const summary = [];
     this.roundTeamStates.forEach((rs) => {
       summary.push({
@@ -443,19 +492,16 @@ export class GameEngine {
   }
 
   _finishTransition() {
+    // จบเกมเมื่อทุกทีมถึงเส้นชัย (ช่อง 32) หรือครบ 20 รอบ
+    if (this._allTeamsFinished()) {
+      this._enterFinishedPhase('all_finished');
+      return;
+    }
     if (this.round >= GAME_CONFIG.TOTAL_ROUNDS) {
-      this.phase = GAME_PHASE.FINISHED;
-      this.phaseDurationMs = 0;
-      this.phaseRemainingMs = 0;
-      const finalRankings = computeTeamRankings(this.teams);
-      this._emit('GAME_FINISHED', {
-        winners: finalRankings.winners.map((t) => t.id),
-        isJointWin: finalRankings.isJointWin,
-      });
+      this._enterFinishedPhase('max_rounds');
       return;
     }
 
-    // สลับผู้เล่นของทีมคู่สำหรับรอบถัดไป
     for (let i = 0; i < this.teams.length; i += 1) {
       const team = this.teams[i];
       if (team.memberIds.length >= 2) {
@@ -466,9 +512,6 @@ export class GameEngine {
     this._beginRound(this.round + 1);
   }
 
-  /**
-   * เดินเวลาเกมไปข้างหน้า dtMs มิลลิวินาที (รองรับทั้งเวลาจริงและ virtual clock ในชุดทดสอบ)
-   */
   tick(dtMs) {
     if (
       this.paused ||
@@ -479,14 +522,12 @@ export class GameEngine {
     }
     let remainingStep = Math.max(0, Number(dtMs) || 0);
 
-    // วนลูปทีละเฟสในกรณีที่ชุดทดสอบก้าวเวลาข้ามหลายเฟสพร้อมกัน
     while (
       remainingStep > 0 &&
       !this.paused &&
       this.phase !== GAME_PHASE.LOBBY &&
       this.phase !== GAME_PHASE.FINISHED
     ) {
-      // ตรวจสอบจุด auto-roll ระหว่างช่วง ROLL_AND_MOVE (วินาทีที่ 6 -> เหลือ 4 วิ)
       if (this.phase === GAME_PHASE.ROLL_AND_MOVE && !this.autoRollDone) {
         const autoRollRemainingThreshold =
           (GAME_CONFIG.PHASE_SECONDS.ROLL_AND_MOVE - GAME_CONFIG.AUTO_ROLL_AT_SECOND) * 1000;
@@ -519,9 +560,6 @@ export class GameEngine {
     }
   }
 
-  /**
-   * ข้ามไปช่วงถัดไปทันที (ใช้เฉพาะสำหรับโหมดจำลอง/ทดสอบเท่านั้น ไม่เปิดใช้ในห้องแข่งจริง)
-   */
   advancePhaseForDemo() {
     if (this.phase === GAME_PHASE.LOBBY || this.phase === GAME_PHASE.FINISHED) return;
     if (this.phase === GAME_PHASE.ROLL_AND_MOVE && !this.autoRollDone) {
@@ -531,9 +569,6 @@ export class GameEngine {
     this.tick(this.phaseRemainingMs);
   }
 
-  /**
-   * สร้างภาพสถานะเกมที่ปลอดภัยสำหรับส่งให้ลูกค้าแต่ละคน (ไม่ส่งเฉลยระหว่างช่วง ANSWERING)
-   */
   getSnapshot(viewerPlayerId) {
     const rankings = computeTeamRankings(this.teams);
     const viewer = viewerPlayerId ? this.playersById.get(viewerPlayerId) : null;
@@ -566,16 +601,15 @@ export class GameEngine {
       const rs = this.roundTeamStates.get(team.id) || null;
       const responder = resolveEffectiveResponder(team, this.playersById);
 
-      // แสดงสถานะการตอบเฉพาะช่วงหลังเฉลย หรือบอกแค่ "ตอบแล้ว" ระหว่างช่วง ANSWERING
       const hasSubmitted = Boolean(rs && rs.submittedChoice !== null);
       const isViewerTeam = viewerTeamId === team.id;
 
       let specialPreview = null;
-      if (rs) {
+      if (rs && !rs.alreadyFinishedAtRoundStart) {
         if (rs.startTileType === TILE_TYPE.TAILWIND && rs.isBottomHalf) {
           specialPreview = 'ลมส่ง (+2 ถ้าตอบถูก)';
-        } else if (rs.startTileType === TILE_TYPE.MALFUNCTION) {
-          specialPreview = 'ขัดข้อง (-1 ถ้าตอบผิด)';
+        } else if (rs.startTileType === TILE_TYPE.BUG) {
+          specialPreview = 'ช่องบั๊ก (-1 ถ้าตอบผิด)';
         }
       }
 
@@ -583,12 +617,13 @@ export class GameEngine {
         id: team.id,
         name: team.name,
         type: team.type,
-        lane: team.lane,
         memberIds: team.memberIds.slice(),
         distance: team.distance,
-        lap: r.lap,
         tileNumber: r.tileNumber,
+        finishedRound: team.finishedRound,
+        isFinished: r.isFinished,
         correctCount: team.correctCount,
+        postFinishCorrectCount: team.postFinishCorrectCount,
         rank: r.rank,
         activePlayerId: responder.activePlayerId,
         designatedPlayerId: responder.designatedPlayerId,
@@ -599,6 +634,7 @@ export class GameEngine {
         answerStatus: showAnswer ? (rs ? rs.answerStatus : null) : null,
         startTileNumber: rs ? rs.startTileNumber : distanceToTileNumber(team.distance),
         startTileType: rs ? rs.startTileType : getTileTypeAtDistance(team.distance),
+        alreadyFinishedAtRoundStart: rs ? rs.alreadyFinishedAtRoundStart : r.isFinished,
         isBottomHalf: rs ? rs.isBottomHalf : false,
         specialPreview,
         diceRoll: rs ? rs.diceRoll : null,
@@ -608,9 +644,44 @@ export class GameEngine {
       });
     }
 
+    const rankByTeamId = new Map();
+    for (let i = 0; i < rankings.ranked.length; i += 1) {
+      rankByTeamId.set(rankings.ranked[i].team.id, rankings.ranked[i].rank);
+    }
+
     const actorsPayload = [];
     this.playersById.forEach((p) => {
       const team = p.teamId ? this.teamsById.get(p.teamId) : null;
+      const rs = team ? this.roundTeamStates.get(team.id) || null : null;
+      const rank = team ? rankByTeamId.get(team.id) || null : null;
+      const hasProgress = Boolean(
+        team && (team.distance > 0 || team.correctCount > 0 || team.finishedRound !== null)
+      );
+
+      // กำหนดอารมณ์แอนิเมชันของตัวละครจิบิ (ยืนรอ / ดีใจ / งง) ตามผลรอบล่าสุด
+      let animMood = 'idle';
+      if (this.phase === GAME_PHASE.FINISHED) {
+        if (rank !== null && rank <= 3) animMood = 'celebrate';
+      } else if (
+        this.phase === GAME_PHASE.REVEAL ||
+        this.phase === GAME_PHASE.ROLL_AND_MOVE ||
+        this.phase === GAME_PHASE.TRANSITION
+      ) {
+        if (
+          (rs && rs.answerStatus === ANSWER_STATUS.CORRECT) ||
+          (team && team.finishedRound === this.round)
+        ) {
+          animMood = 'celebrate';
+        } else if (
+          (rs && rs.answerStatus === ANSWER_STATUS.WRONG) ||
+          (rs && rs.moveResult && rs.moveResult.reason === 'BUG_BACK')
+        ) {
+          animMood = 'confused';
+        }
+      } else if (team && team.finishedRound !== null) {
+        animMood = 'celebrate';
+      }
+
       actorsPayload.push({
         id: p.id,
         name: p.name,
@@ -618,8 +689,12 @@ export class GameEngine {
         teamId: p.teamId,
         connected: p.connected,
         isDisconnected: !p.connected,
-        lane: team ? team.lane : 0,
         distance: team ? team.distance : 0,
+        isFinished: Boolean(team && team.finishedRound !== null),
+        rank,
+        hasProgress,
+        isLeader: rank === 1 && (hasProgress || this.phase === GAME_PHASE.FINISHED),
+        animMood,
       });
     });
 
@@ -639,6 +714,8 @@ export class GameEngine {
       teamsLocked: this.teamsLocked,
       round: this.round,
       totalRounds: GAME_CONFIG.TOTAL_ROUNDS,
+      boardTiles: GAME_CONFIG.BOARD_TILES,
+      endReason: this.endReason,
       phaseDurationMs: this.phaseDurationMs,
       phaseRemainingMs: Math.ceil(this.phaseRemainingMs),
       phaseRemainingSec: Math.ceil(this.phaseRemainingMs / 1000),

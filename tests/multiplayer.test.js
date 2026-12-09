@@ -1,6 +1,7 @@
 // ชุดทดสอบหลายเครื่อง (สูงสุด 30+1 WebSockets พร้อมกัน) และกรณีหลุด/ต่อใหม่ทุกสถานการณ์ (ขั้นที่ 4)
 
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import WebSocket from 'ws';
 import { createRoboServer } from '../server/index.js';
 import { MSG } from '../server/protocol.js';
@@ -88,10 +89,12 @@ function assertActorsNoOverlap(actors, label) {
 
 async function run() {
   const g2 = loadQuestionBank('ป.2');
+  const ephemeralTeacherPass = crypto.randomBytes(12).toString('hex');
   const srv = createRoboServer({
     port: 0,
     host: '127.0.0.1',
     tickIntervalMs: 60000, // ควบคุมจังหวะเวลาด้วย tick แบบแม่นยำในชุดทดสอบ
+    teacherPassword: ephemeralTeacherPass,
     rngFactory: () => {
       let n = 0;
       return () => {
@@ -110,6 +113,9 @@ async function run() {
     // สถานการณ์ 1: ห้องเต็ม 30 เครื่อง + ครู 1 เครื่อง (= 31 WebSockets พร้อมกัน)
     // =========================================================================
     const teacher = await connectClient(wsUrl);
+    teacher.send(MSG.TEACHER_AUTH, { password: ephemeralTeacherPass });
+    const authRes = await teacher.waitFor((m) => m.type === MSG.TEACHER_AUTH_RESULT);
+    assert.equal(authRes.payload.ok, true);
     teacher.send(MSG.TEACHER_CREATE_ROOM, { grade: 'ป.2' });
     const created = await teacher.waitFor((m) => m.type === MSG.ROOM_CREATED);
     const roomCode = created.payload.roomCode;
@@ -188,7 +194,7 @@ async function run() {
     );
     assert.ok(p2SubState);
 
-    const q1Ans = g2.questions[0].answerIndex;
+    const q1Ans = room.engine.currentQuestion.answerIndex;
     p2.client.send(MSG.PLAYER_SUBMIT_ANSWER, { choiceIndex: q1Ans });
     await teacher.waitFor(
       (m) =>
@@ -260,7 +266,7 @@ async function run() {
     room.engine.tick(10000 + 5000); // จบรอบ 1
     for (let r = 2; r <= 20; r += 1) {
       // ให้ทีม 1 และทีม 2 ตอบถูกสลับกันเพื่อยืนยันการแข่งครบ 20 รอบ
-      const ans = g2.questions[(r - 1) % g2.questions.length].answerIndex;
+      const ans = room.engine.currentQuestion.answerIndex;
       const t1Resp = room.engine.getTeamEffectiveResponder('team-1');
       if (t1Resp && t1Resp.activePlayerId) {
         room.engine.submitAnswer(t1Resp.activePlayerId, ans);
@@ -290,6 +296,9 @@ async function run() {
     // สถานการณ์ 4: ทีมเดี่ยวหลุดขณะยืนช่องขัดข้อง (ช่อง 5) -> ต้องไม่เดินและไม่ถอย และต่อใหม่ตำแหน่งคงอยู่
     // =========================================================================
     const tSolo = await connectClient(wsUrl);
+    tSolo.send(MSG.TEACHER_AUTH, { password: ephemeralTeacherPass });
+    const authSoloRes = await tSolo.waitFor((m) => m.type === MSG.TEACHER_AUTH_RESULT);
+    assert.equal(authSoloRes.payload.ok, true);
     tSolo.send(MSG.TEACHER_CREATE_ROOM, { grade: 'ป.3' });
     const cSolo = await tSolo.waitFor((m) => m.type === MSG.ROOM_CREATED);
     const soloCode = cSolo.payload.roomCode;
@@ -308,16 +317,16 @@ async function run() {
     tSolo.send(MSG.TEACHER_START_GAME, {});
     await tSolo.waitFor((m) => m.type === MSG.ROOM_STATE && m.payload.status === 'PLAYING');
 
-    // เดินรอบ 1 ถึงช่วง TRANSITION แล้ววางทีมเดี่ยวเอไว้ที่ช่อง 5 (ขัดข้อง) ก่อนเริ่มรอบ 2
+    // เดินรอบ 1 ถึงช่วง TRANSITION แล้ววางทีมเดี่ยวเอไว้ที่ช่อง 10 (ช่องบั๊กใหม่) ก่อนเริ่มรอบ 2
     const soloRoom = srv.roomManager.getRoom(soloCode);
     soloRoom.engine.tick(45000 + 15000 + 10000);
     assert.equal(soloRoom.engine.phase, GAME_PHASE.TRANSITION);
-    soloRoom.engine.teamsById.get('team-1').distance = 5;
+    soloRoom.engine.teamsById.get('team-1').distance = 10;
     soloRoom.engine.tick(5000);
     assert.equal(soloRoom.engine.round, 2);
-    assert.equal(soloRoom.engine.roundTeamStates.get('team-1').startTileNumber, 5);
+    assert.equal(soloRoom.engine.roundTeamStates.get('team-1').startTileNumber, 10);
 
-    // เดี่ยวเอหลุดกลางรอบ 2 ขณะยืนช่อง 5 (ขัดข้อง)
+    // เดี่ยวเอหลุดกลางรอบ 2 ขณะยืนช่อง 10 (บั๊ก)
     await sA.terminate();
     await tSolo.waitFor(
       (m) =>
@@ -325,36 +334,43 @@ async function run() {
         m.payload.players.some((p) => p.id === jA.payload.playerId && p.connected === false)
     );
 
-    // เดินเวลาผ่านทั้งรอบ 2 -> เดี่ยวเอต้องไม่เดินและไม่ถอย (ระยะคงที่ = 5)
+    // เดินเวลาผ่านทั้งรอบ 2 -> เดี่ยวเอต้องไม่เดินและไม่ถอย (ระยะคงที่ = 10)
     soloRoom.engine.tick(75000);
     assert.equal(soloRoom.engine.round, 3);
-    assert.equal(soloRoom.engine.teamsById.get('team-1').distance, 5);
+    assert.equal(soloRoom.engine.teamsById.get('team-1').distance, 10);
     const r2Hist = soloRoom.engine.history[1].teams.find((x) => x.teamId === 'team-1');
     assert.equal(r2Hist.specialEffect, SPECIAL_EFFECT.DISCONNECTED_HOLD);
     assert.equal(r2Hist.totalDelta, 0);
 
-    // เดี่ยวเอต่อกลับจากเครื่องเดิม -> ยืนอยู่ที่ช่อง 5 เหมือนเดิม และตอบรอบ 3 ได้ปกติ
+    // เดี่ยวเอต่อกลับจากเครื่องเดิม -> ยืนอยู่ที่ช่อง 10 เหมือนเดิม และตอบรอบ 3 ได้ปกติ
     const sARe = await connectClient(wsUrl);
     sARe.send(MSG.PLAYER_RECONNECT, { roomCode: soloCode, reconnectToken: jA.payload.reconnectToken });
     const jARe = await sARe.waitFor((m) => m.type === MSG.JOIN_SUCCESS);
     assert.equal(jARe.payload.reconnected, true);
 
-    const g3 = loadQuestionBank('ป.3');
-    sARe.send(MSG.PLAYER_SUBMIT_ANSWER, { choiceIndex: g3.questions[2].answerIndex });
+    sARe.send(MSG.PLAYER_SUBMIT_ANSWER, { choiceIndex: soloRoom.engine.currentQuestion.answerIndex });
     const sAState = await sARe.waitFor(
       (m) =>
         m.type === MSG.ROOM_STATE &&
         m.payload.game &&
         m.payload.game.teams.some((t) => t.id === 'team-1' && t.hasSubmitted === true)
     );
-    assert.equal(sAState.payload.game.teams.find((t) => t.id === 'team-1').distance, 5);
+    assert.equal(sAState.payload.game.teams.find((t) => t.id === 'team-1').distance, 10);
+
+    // ทดสอบครูกดจบเกมกลางคัน (TEACHER_END_GAME) -> จบทันทีและเดี่ยวเอชนะเพราะอยู่ช่อง 10 > 0
+    tSolo.send(MSG.TEACHER_END_GAME, {});
+    const endedState = await sARe.waitFor(
+      (m) => m.type === MSG.ROOM_STATE && m.payload.status === 'FINISHED'
+    );
+    assert.equal(endedState.payload.game.endReason, 'teacher_ended');
+    assert.deepEqual(endedState.payload.game.winners, ['team-1']);
 
     tSolo.send(MSG.TEACHER_CLOSE_ROOM, {});
     await sARe.waitFor((m) => m.type === MSG.ROOM_CLOSED);
     assert.equal(srv.roomManager.getRoomCount(), 0);
 
     await Promise.all([tSolo.close(), sARe.close(), sB.close()]);
-    console.log('PASS [4/4]: ทีมเดี่ยวหลุดบนช่องขัดข้อง 5 -> ไม่เดินไม่ถอย (ระยะคง 5) -> กลับเข้าเครื่องเดิมและเล่นต่อได้');
+    console.log('PASS [4/4]: ทีมเดี่ยวหลุดบนช่องบั๊ก 10 -> ไม่เดินไม่ถอย -> ต่อใหม่เล่นต่อได้ + ครูกดจบเกมทันทีสำเร็จ');
     console.log('ALL MULTI-CLIENT & DISCONNECT TESTS PASSED');
   } finally {
     await srv.stop();

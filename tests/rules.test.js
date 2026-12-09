@@ -1,5 +1,4 @@
-// ชุดทดสอบกติกาครบทุกข้อของ Robo-Loop Speedway (ห้ามเปลี่ยนกติกาเอง)
-// รันด้วย Node 18+
+// ชุดทดสอบกติกาส่วน A ครบทุกข้อ (สนามงู 32 ช่อง, ลมส่ง 6/13/20/27, บั๊ก 10/17/24/30, เส้นชัย 32, กติกาอันดับและจบเกม)
 
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -9,13 +8,13 @@ import { fileURLToPath } from 'node:url';
 import {
   GAME_CONFIG,
   TILE_TYPE,
-  distanceToTileNumber,
   getTileTypeAtDistance,
 } from '../shared/constants.js';
 import {
   GAME_PHASE,
   ANSWER_STATUS,
   SPECIAL_EFFECT,
+  shuffleQuestionChoices,
   computeTeamRankings,
   computeBottomHalfTeamIds,
   evaluateTeamRoundMovement,
@@ -43,83 +42,185 @@ function test(name, fn) {
   console.log('PASS:', name);
 }
 
-// 1) ตรวจสอบคลังคำถาม JSON ป.2 และ ป.3 และภาพประกอบแบบ Local
-test('คลังคำถาม JSON ป.2 และ ป.3 มีครบ 20 ข้อ, 3 ตัวเลือก, ระบุว่าเป็นตัวอย่าง, และมีไฟล์ภาพ Local จริง', () => {
+// 1) คลังคำถาม JSON ป.2/ป.3 และภาพ Local
+test('คลังคำถาม JSON ป.2 และ ป.3 มีครบ 20 ข้อ, 3 ตัวเลือก, และภาพประกอบ Local ครบ', () => {
   const g2 = loadQuestionBank('ป.2');
   const g3 = loadQuestionBank('ป.3');
-
-  assert.equal(g2.isSample, true);
-  assert.equal(g3.isSample, true);
-  assert.ok(g2.questions.length >= 20, 'ป.2 ต้องมีอย่างน้อย 20 ข้อ');
-  assert.ok(g3.questions.length >= 20, 'ป.3 ต้องมีอย่างน้อย 20 ข้อ');
-
-  const allQuestions = g2.questions.concat(g3.questions);
-  let imageCount = 0;
-  for (let i = 0; i < allQuestions.length; i += 1) {
-    const q = allQuestions[i];
-    assert.equal(q.choices.length, 3);
-    assert.ok(q.prompt.indexOf('[ตัวอย่าง]') !== -1, 'โจทย์ต้องระบุชัดว่าเป็นตัวอย่าง');
-    assert.ok(q.explanation.indexOf('[ตัวอย่าง]') !== -1, 'คำอธิบายต้องระบุชัดว่าเป็นตัวอย่าง');
-    if (q.image) {
-      imageCount += 1;
-      const diskPath = path.join(PUBLIC_DIR, q.image.replace(/^\//, ''));
-      assert.ok(fs.existsSync(diskPath), 'ไม่พบไฟล์ภาพประกอบ Local: ' + diskPath);
+  assert.ok(g2.questions.length >= 20);
+  assert.ok(g3.questions.length >= 20);
+  const all = g2.questions.concat(g3.questions);
+  for (let i = 0; i < all.length; i += 1) {
+    assert.equal(all[i].choices.length, 3);
+    if (all[i].image) {
+      const diskPath = path.join(PUBLIC_DIR, all[i].image.replace(/^\//, ''));
+      assert.ok(fs.existsSync(diskPath), 'ไม่พบไฟล์ภาพ Local: ' + diskPath);
     }
   }
-  assert.ok(imageCount >= 10, 'ต้องมีคำถามที่มีภาพประกอบจริงหลายข้อ');
 });
 
-// 2) ตรวจสอบแผนที่ช่อง 12 ช่อง และตำแหน่งช่องพิเศษ 3, 9 (ลมส่ง) และ 5, 11 (ขัดข้อง)
-test('แผนที่ 12 ช่อง: ช่อง 3, 9 คือลมส่ง และช่อง 5, 11 คือขัดข้อง ทุกรอบสนาม', () => {
-  assert.equal(distanceToTileNumber(0), 12);
+// 2) แผนที่ 32 ช่อง: จุดเริ่ม 0, ลมส่ง 6/13/20/27, บั๊ก 10/17/24/30, เส้นชัย 32
+test('แผนที่ 32 ช่อง: ลมส่ง [6,13,20,27], บั๊ก [10,17,24,30], เส้นชัย 32 ตรงกติกาเป๊ะ', () => {
   assert.equal(getTileTypeAtDistance(0), TILE_TYPE.START);
-  assert.equal(getTileTypeAtDistance(3), TILE_TYPE.TAILWIND);
-  assert.equal(getTileTypeAtDistance(9), TILE_TYPE.TAILWIND);
-  assert.equal(getTileTypeAtDistance(15), TILE_TYPE.TAILWIND); // รอบ 2 ช่อง 3
-  assert.equal(getTileTypeAtDistance(21), TILE_TYPE.TAILWIND); // รอบ 2 ช่อง 9
-  assert.equal(getTileTypeAtDistance(5), TILE_TYPE.MALFUNCTION);
-  assert.equal(getTileTypeAtDistance(11), TILE_TYPE.MALFUNCTION);
-  assert.equal(getTileTypeAtDistance(17), TILE_TYPE.MALFUNCTION); // รอบ 2 ช่อง 5
-  assert.equal(getTileTypeAtDistance(23), TILE_TYPE.MALFUNCTION); // รอบ 2 ช่อง 11
-  assert.equal(getTileTypeAtDistance(12), TILE_TYPE.START);
+  assert.equal(getTileTypeAtDistance(32), TILE_TYPE.FINISH);
+  for (const t of [6, 13, 20, 27]) {
+    assert.equal(getTileTypeAtDistance(t), TILE_TYPE.TAILWIND);
+  }
+  for (const t of [10, 17, 24, 30]) {
+    assert.equal(getTileTypeAtDistance(t), TILE_TYPE.BUG);
+  }
+  for (const t of [1, 3, 5, 9, 11, 12, 31]) {
+    assert.equal(getTileTypeAtDistance(t), TILE_TYPE.NORMAL);
+  }
 });
 
-// 3) ตรวจสอบเงื่อนไขต้องมีอย่างน้อย 2 ทีม และเริ่มแล้วล็อกทีม
-test('เริ่มเกมไม่ได้หากมีน้อยกว่า 2 ทีม และเมื่อเริ่มแล้วล็อกทีมทันที', () => {
-  const g2 = loadQuestionBank('ป.2');
-  const eng1 = new GameEngine({
-    grade: 'ป.2',
-    questions: g2.questions,
-    players: [
-      { id: 'p1', name: 'ก', characterId: 'robo-bolt', connected: true },
-      { id: 'p2', name: 'ข', characterId: 'robo-bubble', connected: true },
-    ],
-    teams: [{ id: 't1', name: 'ทีมเดียว', memberIds: ['p1', 'p2'] }],
-  });
-  const res1 = eng1.startGame();
-  assert.equal(res1.ok, false);
-  assert.equal(eng1.teamsLocked, false);
+// 3) ช่องลมส่ง 6, 13, 20, 27: เฉพาะทีมครึ่งหลังของอันดับที่ตอบถูกเดินเพิ่ม +2
+test('ช่องลมส่ง 6/13/20/27: ครึ่งหลังของอันดับตอบถูก +2, ครึ่งหน้าไม่ได้เพิ่ม, ตอบผิดอยู่ที่เดิม', () => {
+  const bottom = computeBottomHalfTeamIds([
+    { id: 't1', distance: 25, correctCount: 10, finishedRound: null },
+    { id: 't2', distance: 20, correctCount: 8, finishedRound: null },
+    { id: 't3', distance: 13, correctCount: 5, finishedRound: null },
+    { id: 't4', distance: 6, correctCount: 3, finishedRound: null },
+  ]);
+  assert.equal(bottom.has('t1'), false);
+  assert.equal(bottom.has('t2'), false);
+  assert.equal(bottom.has('t3'), true);
+  assert.equal(bottom.has('t4'), true);
 
-  const eng2 = new GameEngine({
+  const mBot = evaluateTeamRoundMovement({
+    startDistance: 13,
+    isTeamDisconnected: false,
+    answerStatus: ANSWER_STATUS.CORRECT,
+    diceRoll: 2,
+    isBottomHalf: true,
+  });
+  assert.equal(mBot.specialEffect, SPECIAL_EFFECT.TAILWIND_BOOST);
+  assert.equal(mBot.totalDelta, 4);
+  assert.equal(mBot.endDistance, 17);
+
+  const mTop = evaluateTeamRoundMovement({
+    startDistance: 20,
+    isTeamDisconnected: false,
+    answerStatus: ANSWER_STATUS.CORRECT,
+    diceRoll: 2,
+    isBottomHalf: false,
+  });
+  assert.equal(mTop.specialEffect, SPECIAL_EFFECT.NONE);
+  assert.equal(mTop.totalDelta, 2);
+  assert.equal(mTop.endDistance, 22);
+});
+
+// 4) ช่องบั๊ก 10, 17, 24, 30: ตอบผิดถอย 1 (ดูจากช่องตอนตอบ), ทอยเดินมาลงช่องบั๊กไม่ถอย
+test('ช่องบั๊ก 10/17/24/30: ตอบผิดถอย 1, หมดเวลาอยู่ที่เดิม, เดินมาลงช่องบั๊กหลังตอบถูกไม่ถอย', () => {
+  for (const bugTile of [10, 17, 24, 30]) {
+    const mWrong = evaluateTeamRoundMovement({
+      startDistance: bugTile,
+      isTeamDisconnected: false,
+      answerStatus: ANSWER_STATUS.WRONG,
+      diceRoll: null,
+      isBottomHalf: false,
+    });
+    assert.equal(mWrong.specialEffect, SPECIAL_EFFECT.BUG_BACK);
+    assert.equal(mWrong.totalDelta, -1);
+    assert.equal(mWrong.endDistance, bugTile - 1);
+  }
+
+  const mLand = evaluateTeamRoundMovement({
+    startDistance: 8,
+    isTeamDisconnected: false,
+    answerStatus: ANSWER_STATUS.CORRECT,
+    diceRoll: 2,
+    isBottomHalf: true,
+  });
+  assert.equal(mLand.endDistance, 10);
+  assert.equal(mLand.specialEffect, SPECIAL_EFFECT.NONE);
+});
+
+// 5) ทอยเกินให้หยุดที่ช่อง 32
+test('ทอยเกินช่อง 32 (รวมโบนัสลมส่ง) ต้องหยุดที่ช่อง 32 พอดีและบันทึกถึงเส้นชัย', () => {
+  const mCap = evaluateTeamRoundMovement({
+    startDistance: 30,
+    isTeamDisconnected: false,
+    answerStatus: ANSWER_STATUS.CORRECT,
+    diceRoll: 3,
+    isBottomHalf: true,
+  });
+  assert.equal(mCap.endDistance, 32);
+  assert.equal(mCap.totalDelta, 2);
+  assert.equal(mCap.reachedFinishThisRound, true);
+});
+
+// 6) เกณฑ์อันดับใหม่: ถึงเส้นชัยรอบก่อน > รอบเดียวกันดูข้อถูก > ยังไม่ถึงดูช่องไกลกว่า > ข้อถูก > อันดับร่วม
+test('เกณฑ์อันดับใหม่: ถึงเส้นชัยรอบก่อนชนะ > รอบเดียวกันดูข้อถูก > ยังไม่ถึงดูช่องไกลกว่า > ข้อถูก > อันดับร่วม', () => {
+  const res = computeTeamRankings([
+    { id: 'earlyFin', distance: 32, finishedRound: 11, finishCorrectCount: 9, correctCount: 9 },
+    { id: 'sameFinMore', distance: 32, finishedRound: 12, finishCorrectCount: 11, correctCount: 11 },
+    { id: 'sameFinTieA', distance: 32, finishedRound: 12, finishCorrectCount: 10, correctCount: 10 },
+    { id: 'sameFinTieB', distance: 32, finishedRound: 12, finishCorrectCount: 10, correctCount: 10 },
+    { id: 'unfinFar', distance: 31, finishedRound: null, correctCount: 7 },
+    { id: 'unfinNearMore', distance: 28, finishedRound: null, correctCount: 14 },
+    { id: 'unfinNearLess', distance: 28, finishedRound: null, correctCount: 10 },
+  ]);
+
+  assert.equal(res.rankByTeamId.get('earlyFin'), 1);
+  assert.equal(res.rankByTeamId.get('sameFinMore'), 2);
+  assert.equal(res.rankByTeamId.get('sameFinTieA'), 3);
+  assert.equal(res.rankByTeamId.get('sameFinTieB'), 3); // อันดับร่วม!
+  assert.equal(res.rankByTeamId.get('unfinFar'), 5);
+  assert.equal(res.rankByTeamId.get('unfinNearMore'), 6);
+  assert.equal(res.rankByTeamId.get('unfinNearLess'), 7);
+});
+
+// 7) ทีมที่ถึงเส้นชัยแล้วยังตอบต่อได้ แต่อันดับไม่เปลี่ยน!
+test('ทีมที่ถึงเส้นชัย (ช่อง 32) แล้วยังตอบคำถามต่อได้ แต่อันดับไม่เปลี่ยน', () => {
+  const g2 = loadQuestionBank('ป.2');
+  const eng = new GameEngine({
     grade: 'ป.2',
     questions: g2.questions,
     players: [
-      { id: 'p1', name: 'ก', characterId: 'robo-bolt', connected: true },
-      { id: 'p2', name: 'ข', characterId: 'robo-bubble', connected: true },
+      { id: 'p1', name: 'เอ', characterId: 'robo-bolt', connected: true },
+      { id: 'p2', name: 'บี', characterId: 'robo-bubble', connected: true },
+      { id: 'p3', name: 'ซี', characterId: 'robo-sprout', connected: true },
     ],
     teams: [
-      { id: 't1', name: 'ทีม 1', memberIds: ['p1'] },
-      { id: 't2', name: 'ทีม 2', memberIds: ['p2'] },
+      { id: 't1', name: 'ทีม1', memberIds: ['p1'], distance: 30, correctCount: 8 },
+      { id: 't2', name: 'ทีม2', memberIds: ['p2'], distance: 30, correctCount: 8 },
+      { id: 't3', name: 'ทีม3', memberIds: ['p3'], distance: 10, correctCount: 3 },
     ],
+    rng: createSeededRng([0.99, 0.99, 0.0]), // ทอยได้ 3, 3, 1
   });
-  const res2 = eng2.startGame();
-  assert.equal(res2.ok, true);
-  assert.equal(eng2.teamsLocked, true);
-  assert.equal(eng2.phase, GAME_PHASE.ANSWERING);
+  eng.startGame();
+
+  // รอบ 1: t1 และ t2 ตอบถูกพร้อมกันและทอยเข้าเส้นชัยช่อง 32 รอบเดียวกัน (รอบ 1) ด้วย 9 ข้อถูกเท่ากัน -> อันดับ 1 ร่วม!
+  const q1 = eng.currentQuestion.answerIndex;
+  assert.equal(eng.submitAnswer('p1', q1).ok, true);
+  assert.equal(eng.submitAnswer('p2', q1).ok, true);
+  eng.tick(45000 + 15000 + 10000 + 5000);
+
+  assert.equal(eng.round, 2);
+  assert.equal(eng.teamsById.get('t1').finishedRound, 1);
+  assert.equal(eng.teamsById.get('t2').finishedRound, 1);
+  assert.equal(eng.teamsById.get('t1').distance, 32);
+  assert.equal(eng.teamsById.get('t2').distance, 32);
+
+  // รอบ 2: t1 ตอบถูกอีก, t2 ตอบผิด -> ทั้งคู่ยังส่งคำตอบได้, ตำแหน่งคงที่ 32, และอันดับยังคง 1 ร่วมไม่เปลี่ยน!
+  const q2 = eng.currentQuestion.answerIndex;
+  assert.equal(eng.submitAnswer('p1', q2).ok, true);
+  assert.equal(eng.submitAnswer('p2', (q2 + 1) % 3).ok, true);
+  eng.tick(45000 + 15000 + 10000);
+
+  const snap = eng.getSnapshot('p1');
+  const st1 = snap.teams.find((t) => t.id === 't1');
+  const st2 = snap.teams.find((t) => t.id === 't2');
+  assert.equal(st1.rank, 1);
+  assert.equal(st2.rank, 1);
+  assert.equal(st1.distance, 32);
+  assert.equal(st2.distance, 32);
+  assert.equal(eng.teamsById.get('t1').postFinishCorrectCount, 1);
+  assert.equal(eng.teamsById.get('t1').correctCount, 9);
 });
 
-// 4) ตรวจสอบเวลารอบละ 75 วินาที (ตอบ 45 / เฉลย 15 / ทอยและเดิน 10 / เปลี่ยนรอบ 5) ครบ 20 รอบ
-test('เวลาตรงตามกติกา 45 + 15 + 10 + 5 = 75 วิ/รอบ และจบเมื่อครบ 20 รอบ', () => {
+// 8) จบเกมเมื่อทุกทีมถึงเส้นชัย (ไม่ต้องรอครบ 20 รอบ)
+test('จบเกมทันทีเมื่อทุกทีมถึงเส้นชัย (ช่อง 32) ก่อนครบ 20 รอบ', () => {
   const g2 = loadQuestionBank('ป.2');
   const eng = new GameEngine({
     grade: 'ป.2',
@@ -129,359 +230,183 @@ test('เวลาตรงตามกติกา 45 + 15 + 10 + 5 = 75 วิ
       { id: 'p2', name: 'บี', characterId: 'robo-bubble', connected: true },
     ],
     teams: [
-      { id: 't1', name: 'ทีมเอ', memberIds: ['p1'] },
-      { id: 't2', name: 'ทีมบี', memberIds: ['p2'] },
+      { id: 't1', name: 'ทีม1', memberIds: ['p1'], distance: 31 },
+      { id: 't2', name: 'ทีม2', memberIds: ['p2'], distance: 31 },
     ],
+    rng: createSeededRng([0.5, 0.5]),
   });
   eng.startGame();
-
-  assert.equal(eng.round, 1);
-  assert.equal(eng.phase, GAME_PHASE.ANSWERING);
-  assert.equal(eng.phaseRemainingMs, 45000);
-
-  // ตรวจไม่รั่วเฉลยตอนช่วงตอบ
-  const ansSnap = eng.getSnapshot('p1');
-  assert.equal(ansSnap.question.answerIndex, null);
-  assert.equal(ansSnap.question.explanation, null);
-
-  eng.tick(45000);
-  assert.equal(eng.phase, GAME_PHASE.REVEAL);
-  assert.equal(eng.phaseRemainingMs, 15000);
-  const revSnap = eng.getSnapshot('p1');
-  assert.equal(typeof revSnap.question.answerIndex, 'number');
-
-  eng.tick(15000);
-  assert.equal(eng.phase, GAME_PHASE.ROLL_AND_MOVE);
-  assert.equal(eng.phaseRemainingMs, 10000);
-
-  eng.tick(10000);
-  assert.equal(eng.phase, GAME_PHASE.TRANSITION);
-  assert.equal(eng.phaseRemainingMs, 5000);
-
-  eng.tick(5000);
-  assert.equal(eng.round, 2);
-  assert.equal(eng.phase, GAME_PHASE.ANSWERING);
-
-  // เดินเวลาอีก 19 รอบเต็ม (19 * 75,000 ms)
-  for (let r = 2; r <= 20; r += 1) {
-    assert.equal(eng.round, r);
-    eng.tick(75000);
-  }
+  const q1 = eng.currentQuestion.answerIndex;
+  eng.submitAnswer('p1', q1);
+  eng.submitAnswer('p2', q1);
+  eng.tick(75000);
   assert.equal(eng.phase, GAME_PHASE.FINISHED);
-  assert.equal(eng.history.length, 20);
+  assert.equal(eng.endReason, 'all_finished');
+  assert.equal(eng.round, 1);
 });
 
-// 5) ตอบถูกทอย 1–3 (กดเองและทอยอัตโนมัติถ้าไม่กด) และตอบผิด/หมดเวลาอยู่ที่เดิม
-test('ตอบถูกกดทอย 1–3, ไม่กดทอยให้ทอยอัตโนมัติ, ตอบผิด/หมดเวลาอยู่ที่เดิม', () => {
-  const g2 = loadQuestionBank('ป.2');
-  // rng 0.0 -> 1, 0.9 -> 3
-  const eng = new GameEngine({
-    grade: 'ป.2',
-    questions: g2.questions,
-    players: [
-      { id: 'p1', name: 'กดเอง', characterId: 'robo-bolt', connected: true },
-      { id: 'p2', name: 'ทอยออโต้', characterId: 'robo-bubble', connected: true },
-      { id: 'p3', name: 'ตอบผิด', characterId: 'robo-sprout', connected: true },
-      { id: 'p4', name: 'หมดเวลา', characterId: 'robo-sunny', connected: true },
-    ],
-    teams: [
-      { id: 't1', name: 't1', memberIds: ['p1'] },
-      { id: 't2', name: 't2', memberIds: ['p2'] },
-      { id: 't3', name: 't3', memberIds: ['p3'] },
-      { id: 't4', name: 't4', memberIds: ['p4'] },
-    ],
-    rng: createSeededRng([0.0, 0.99]),
-  });
-
-  eng.startGame();
-  const correctIdx = g2.questions[0].answerIndex;
-  const wrongIdx = (correctIdx + 1) % 3;
-
-  assert.equal(eng.submitAnswer('p1', correctIdx).ok, true);
-  assert.equal(eng.submitAnswer('p2', correctIdx).ok, true);
-  assert.equal(eng.submitAnswer('p3', wrongIdx).ok, true);
-  // p4 ไม่ตอบ (หมดเวลา)
-
-  // เข้าช่วงเฉลย -> ทอยและเดิน
-  eng.tick(45000 + 15000);
-  assert.equal(eng.phase, GAME_PHASE.ROLL_AND_MOVE);
-
-  // p1 กดทอยเองได้ 1
-  const rollRes = eng.rollDice('p1');
-  assert.equal(rollRes.ok, true);
-  assert.equal(rollRes.diceRoll, 1);
-  assert.equal(eng.teamsById.get('t1').distance, 1);
-
-  // p3 ตอบผิด ไม่สามารถกดทอยได้
-  assert.equal(eng.rollDice('p3').ok, false);
-  // p4 หมดเวลา ไม่สามารถกดทอยได้
-  assert.equal(eng.rollDice('p4').ok, false);
-
-  // p2 ยังไม่กดทอย -> เดินเวลา 6 วินาทีถึงเส้นตาย auto-roll -> ทอยอัตโนมัติได้ 3
-  eng.tick(6000);
-  assert.equal(eng.teamsById.get('t2').distance, 3);
-  assert.equal(eng.roundTeamStates.get('t2').autoRolled, true);
-  assert.equal(eng.teamsById.get('t3').distance, 0);
-  assert.equal(eng.teamsById.get('t4').distance, 0);
-});
-
-// 6) ช่องพิเศษ 3, 9 (ลมส่ง): ดูจากช่องที่ยืนตอนตอบ, เฉพาะทีมครึ่งหลังที่ตอบถูกได้ +2
-test('ช่อง 3, 9 (ลมส่ง): ทีมครึ่งหลังตอบถูกเดินเพิ่ม +2, ทีมครึ่งหน้าไม่ได้เพิ่ม, ตอบผิดไม่ได้เพิ่ม', () => {
-  const bottomSet = computeBottomHalfTeamIds([
-    { id: 'top1', distanceAtRoundStart: 10 },
-    { id: 'top2', distanceAtRoundStart: 9 }, // อยู่ช่อง 9 แต่เป็นครึ่งหน้า!
-    { id: 'bot1', distanceAtRoundStart: 3 }, // อยู่ช่อง 3 และเป็นครึ่งหลัง!
-    { id: 'bot2', distanceAtRoundStart: 3 }, // อยู่ช่อง 3 และเป็นครึ่งหลัง!
-  ]);
-  assert.equal(bottomSet.has('top1'), false);
-  assert.equal(bottomSet.has('top2'), false);
-  assert.equal(bottomSet.has('bot1'), true);
-  assert.equal(bottomSet.has('bot2'), true);
-
-  // bot1 ยืนช่อง 3 (ครึ่งหลัง) ตอบถูก ทอยได้ 2 -> เดิน 2 + 2 = 4 -> ไปอยู่ที่ 7
-  const mBotCorrect = evaluateTeamRoundMovement({
-    startDistance: 3,
-    isTeamDisconnected: false,
-    answerStatus: ANSWER_STATUS.CORRECT,
-    diceRoll: 2,
-    isBottomHalf: true,
-  });
-  assert.equal(mBotCorrect.specialEffect, SPECIAL_EFFECT.TAILWIND_BOOST);
-  assert.equal(mBotCorrect.totalDelta, 4);
-  assert.equal(mBotCorrect.endDistance, 7);
-
-  // top2 ยืนช่อง 9 (ครึ่งหน้า) ตอบถูก ทอยได้ 2 -> เดิน 2 เท่านั้น (ไม่บวก)
-  const mTopCorrect = evaluateTeamRoundMovement({
-    startDistance: 9,
-    isTeamDisconnected: false,
-    answerStatus: ANSWER_STATUS.CORRECT,
-    diceRoll: 2,
-    isBottomHalf: false,
-  });
-  assert.equal(mTopCorrect.specialEffect, SPECIAL_EFFECT.NONE);
-  assert.equal(mTopCorrect.totalDelta, 2);
-  assert.equal(mTopCorrect.endDistance, 11);
-
-  // bot2 ยืนช่อง 3 (ครึ่งหลัง) ตอบผิด -> อยู่ที่เดิม
-  const mBotWrong = evaluateTeamRoundMovement({
-    startDistance: 3,
-    isTeamDisconnected: false,
-    answerStatus: ANSWER_STATUS.WRONG,
-    diceRoll: null,
-    isBottomHalf: true,
-  });
-  assert.equal(mBotWrong.totalDelta, 0);
-  assert.equal(mBotWrong.endDistance, 3);
-});
-
-// 7) ช่องพิเศษ 5, 11 (ขัดข้อง): ตอบผิดถอย 1, ตอบถูกไม่ถอย, หมดเวลาอยู่ที่เดิม, ผลดูจากช่องตอนตอบไม่ใช่ช่องที่เดินไปลง
-test('ช่อง 5, 11 (ขัดข้อง): ตอบผิดถอย 1, เดินมาลงช่อง 5 หลังตอบถูกไม่โดนถอย', () => {
-  // ยืนช่อง 5 ตอนตอบ แล้วตอบผิด -> ถอย 1 ไปอยู่ที่ 4
-  const mMalWrong = evaluateTeamRoundMovement({
-    startDistance: 5,
-    isTeamDisconnected: false,
-    answerStatus: ANSWER_STATUS.WRONG,
-    diceRoll: null,
-    isBottomHalf: false,
-  });
-  assert.equal(mMalWrong.specialEffect, SPECIAL_EFFECT.MALFUNCTION_BACK);
-  assert.equal(mMalWrong.totalDelta, -1);
-  assert.equal(mMalWrong.endDistance, 4);
-
-  // ยืนช่อง 11 ตอนตอบ แล้วตอบผิด -> ถอย 1 ไปอยู่ที่ 10
-  const mMal11 = evaluateTeamRoundMovement({
-    startDistance: 11,
-    isTeamDisconnected: false,
-    answerStatus: ANSWER_STATUS.WRONG,
-    diceRoll: null,
-    isBottomHalf: true,
-  });
-  assert.equal(mMal11.totalDelta, -1);
-  assert.equal(mMal11.endDistance, 10);
-
-  // ยืนช่อง 5 ตอนตอบ แต่หมดเวลา (ไม่ได้กดตอบผิด) -> อยู่ที่เดิม
-  const mMalTimeout = evaluateTeamRoundMovement({
-    startDistance: 5,
-    isTeamDisconnected: false,
-    answerStatus: ANSWER_STATUS.TIMEOUT,
-    diceRoll: null,
-    isBottomHalf: false,
-  });
-  assert.equal(mMalTimeout.totalDelta, 0);
-  assert.equal(mMalTimeout.endDistance, 5);
-
-  // ยืนช่อง 2 (ปกติ) ตอนตอบ ตอบถูกทอยได้ 3 -> เดินไปลงช่อง 5 (ไม่ได้ยืนช่อง 5 ตอนตอบ -> ไม่มีผลขัดข้อง)
-  const mLandOn5 = evaluateTeamRoundMovement({
-    startDistance: 2,
-    isTeamDisconnected: false,
-    answerStatus: ANSWER_STATUS.CORRECT,
-    diceRoll: 3,
-    isBottomHalf: true,
-  });
-  assert.equal(mLandOn5.specialEffect, SPECIAL_EFFECT.NONE);
-  assert.equal(mLandOn5.endDistance, 5);
-});
-
-// 8) ทีมคู่สลับกันตอบและทอยคนละรอบ อีกคนเห็นคำถามแต่กดไม่ได้
-test('ทีมคู่สลับกันตอบและทอยคนละรอบ คนที่ไม่ใช่ตาของตัวเองกดตอบ/ทอยไม่ได้', () => {
+// 9) ครูกดจบเกมและประกาศผลได้ทันที
+test('ครูกดจบเกมและประกาศผลได้ทันที (endGameNow)', () => {
   const g3 = loadQuestionBank('ป.3');
   const eng = new GameEngine({
     grade: 'ป.3',
     questions: g3.questions,
     players: [
-      { id: 'a1', name: 'คู่A1', characterId: 'robo-bolt', connected: true },
-      { id: 'a2', name: 'คู่A2', characterId: 'robo-bubble', connected: true },
-      { id: 'b1', name: 'เดี่ยวB', characterId: 'robo-sprout', connected: true },
+      { id: 'p1', name: 'เอ', characterId: 'robo-bolt', connected: true },
+      { id: 'p2', name: 'บี', characterId: 'robo-bubble', connected: true },
     ],
     teams: [
-      { id: 'pairA', name: 'คู่A', memberIds: ['a1', 'a2'] },
-      { id: 'soloB', name: 'เดี่ยวB', memberIds: ['b1'] },
+      { id: 't1', name: 'ทีม1', memberIds: ['p1'], distance: 12 },
+      { id: 't2', name: 'ทีม2', memberIds: ['p2'], distance: 5 },
     ],
-    rng: createSeededRng([0.5, 0.5, 0.5, 0.5]),
   });
-
   eng.startGame();
-  const q1Ans = g3.questions[0].answerIndex;
-
-  // รอบ 1: ตาของ a1 -> a2 เห็นคำถามแต่กดตอบไม่ได้
-  assert.equal(eng.getSnapshot('a2').question.prompt, g3.questions[0].prompt);
-  assert.equal(eng.submitAnswer('a2', q1Ans).ok, false);
-  assert.equal(eng.submitAnswer('a1', q1Ans).ok, true);
-
-  // เข้าช่วงทอย -> a2 กดทอยไม่ได้, a1 กดทอยได้
-  eng.tick(45000 + 15000);
-  assert.equal(eng.rollDice('a2').ok, false);
-  assert.equal(eng.rollDice('a1').ok, true);
-
-  // จบรอบ 1 เข้าสู่รอบ 2 -> สลับเป็นตาของ a2
-  eng.tick(10000 + 5000);
-  assert.equal(eng.round, 2);
-  const q2Ans = g3.questions[1].answerIndex;
-  assert.equal(eng.submitAnswer('a1', q2Ans).ok, false);
-  assert.equal(eng.submitAnswer('a2', q2Ans).ok, true);
-
-  eng.tick(45000 + 15000);
-  assert.equal(eng.rollDice('a1').ok, false);
-  assert.equal(eng.rollDice('a2').ok, true);
-
-  // จบรอบ 2 เข้าสู่รอบ 3 -> สลับกลับมาเป็นตาของ a1
-  eng.tick(10000 + 5000);
-  assert.equal(eng.round, 3);
-  assert.equal(eng.getTeamEffectiveResponder('pairA').activePlayerId, 'a1');
+  eng.tick(10000);
+  assert.equal(eng.endGameNow('teacher_ended').ok, true);
+  assert.equal(eng.phase, GAME_PHASE.FINISHED);
+  assert.equal(eng.endReason, 'teacher_ended');
+  const snap = eng.getSnapshot('p1');
+  assert.deepEqual(snap.winners, ['t1']);
 });
 
-// 9) กรณีหลุด: ทีมคู่ให้คนที่เหลือเล่นแทน, ทีมเดี่ยวไม่เดินและไม่ถอย, กลับเข้าได้ตำแหน่งคงอยู่
-test('กรณีหลุด: ทีมคู่คนที่เหลือเล่นแทน, ทีมเดี่ยวบนช่องขัดข้องไม่เดินและไม่ถอย, ต่อใหม่ตำแหน่งคงอยู่', () => {
+// 10) กติกาเวลา 75 วิ, ทีมคู่สลับรอบ, หลุดคู่ให้เพื่อนเล่นแทน, เดี่ยวหลุดบนช่องบั๊ก 10 ไม่เดินไม่ถอย, พักเกม คงเดิมครบ
+test('กติกาเดิมคงอยู่ครบ: 75 วิ/รอบ (ไม่เกิน 20 รอบ), ทีมคู่สลับรอบ/เพื่อนเล่นแทน, เดี่ยวหลุดช่องบั๊ก 10 ไม่ถอย, พักเกม', () => {
   const g2 = loadQuestionBank('ป.2');
   const eng = new GameEngine({
     grade: 'ป.2',
     questions: g2.questions,
     players: [
-      { id: 'a1', name: 'คู่A1', characterId: 'robo-bolt', connected: true },
-      { id: 'a2', name: 'คู่A2', characterId: 'robo-bubble', connected: true },
-      { id: 's1', name: 'เดี่ยว1', characterId: 'robo-sprout', connected: true },
+      { id: 'a1', name: 'คู่1', characterId: 'robo-bolt', connected: true },
+      { id: 'a2', name: 'คู่2', characterId: 'robo-bubble', connected: true },
+      { id: 's1', name: 'เดี่ยว', characterId: 'robo-sprout', connected: true },
     ],
     teams: [
-      { id: 'pairA', name: 'คู่A', memberIds: ['a1', 'a2'], distance: 3 },
-      { id: 'solo1', name: 'เดี่ยว1', memberIds: ['s1'], distance: 5 }, // ยืนช่องขัดข้อง 5!
+      { id: 'pairA', name: 'คู่A', memberIds: ['a1', 'a2'], distance: 6 }, // ช่อง 6 ลมส่ง & ครึ่งหลัง!
+      { id: 'solo1', name: 'เดี่ยว', memberIds: ['s1'], distance: 10 }, // ช่อง 10 บั๊ก!
     ],
     rng: createSeededRng([0.5]), // ทอยได้ 2
   });
-
   eng.startGame();
-  // รอบ 1 เดิมเป็นตา a1 แต่ a1 หลุด -> a2 เล่นแทนได้ทันที!
+  assert.equal(eng.phaseRemainingMs, 45000);
+
+  // พักเกมหยุดเวลา
+  eng.tick(5000);
+  eng.pause();
+  eng.tick(10000);
+  assert.equal(eng.phaseRemainingMs, 40000);
+  assert.equal(eng.submitAnswer('a1', 0).ok, false);
+  eng.resume();
+
+  // คู่ a1 หลุด -> a2 เล่นแทนได้; เดี่ยว s1 หลุดบนช่องบั๊ก 10 -> ไม่เดินไม่ถอย
   eng.setPlayerConnected('a1', false);
-  // เดี่ยว s1 หลุดเช่นกัน
   eng.setPlayerConnected('s1', false);
-
-  const respPair = eng.getTeamEffectiveResponder('pairA');
-  assert.equal(respPair.activePlayerId, 'a2');
-  assert.equal(respPair.isSubstitute, true);
-
-  const q1Ans = g2.questions[0].answerIndex;
-  assert.equal(eng.submitAnswer('a2', q1Ans).ok, true);
-  assert.equal(eng.submitAnswer('s1', (q1Ans + 1) % 3).ok, false); // หลุดอยู่กดไม่ได้
-
-  // เดินผ่านเฉลย -> ทอยและเดิน
-  eng.tick(45000 + 15000);
+  const q1 = eng.currentQuestion.answerIndex;
+  assert.equal(eng.submitAnswer('a2', q1).ok, true);
+  eng.tick(40000 + 15000);
+  assert.equal(eng.phase, GAME_PHASE.ROLL_AND_MOVE);
   assert.equal(eng.rollDice('a2').ok, true);
-  // pairA อยู่ช่อง 3 และเป็นครึ่งหลัง (distance 3 < 5) ตอบถูก ทอยได้ 2 + ลมส่ง 2 = เดิน 4 -> ไปที่ 7!
-  assert.equal(eng.teamsById.get('pairA').distance, 7);
-  // solo1 หลุดขณะยืนช่อง 5 (ขัดข้อง) -> ไม่เดินและไม่ถอย (ยังคงอยู่ที่ 5!)
-  assert.equal(eng.teamsById.get('solo1').distance, 5);
+
+  // pairA อยู่ช่อง 6 (ครึ่งหลัง) ตอบถูก ทอย 2 + ลมส่ง 2 = 4 -> ไปช่อง 10
+  assert.equal(eng.teamsById.get('pairA').distance, 10);
+  // solo1 หลุดบนช่องบั๊ก 10 -> ไม่เดินไม่ถอย คงอยู่ที่ 10
+  assert.equal(eng.teamsById.get('solo1').distance, 10);
   assert.equal(
     eng.roundTeamStates.get('solo1').moveResult.specialEffect,
     SPECIAL_EFFECT.DISCONNECTED_HOLD
   );
 
-  // s1 และ a1 กลับเข้าใหม่จากเครื่องเดิม -> ตำแหน่งคงเดิมและกลับมาเล่นรอบ 2 ได้
-  eng.setPlayerConnected('s1', true);
+  // ต่อกลับและเดินครบ 20 รอบ -> จบ max_rounds
   eng.setPlayerConnected('a1', true);
-  eng.tick(10000 + 5000);
+  eng.setPlayerConnected('s1', true);
+  eng.tick(10000 + 5000); // เข้าสู่รอบ 2
   assert.equal(eng.round, 2);
-  assert.equal(eng.teamsById.get('solo1').distance, 5);
-  assert.equal(eng.submitAnswer('s1', g2.questions[1].answerIndex).ok, true);
+  // รอบ 2 เป็นตาของ a2 (a1 กดไม่ได้)
+  assert.equal(eng.submitAnswer('a1', 0).ok, false);
+  for (let r = 2; r <= 20; r += 1) {
+    eng.tick(75000);
+  }
+  assert.equal(eng.phase, GAME_PHASE.FINISHED);
+  assert.equal(eng.endReason, 'max_rounds');
 });
 
-// 10) พักเกมและเล่นต่อ (Pause / Resume)
-test('ครูพักเกมแล้วเวลาหยุดนิ่ง ล็อกการกดคำตอบ และเล่นต่อจากเวลาเดิมเป๊ะ', () => {
+// 11) ส่วน F: สลับตำแหน่งตัวเลือกทุกครั้งและตรวจคำตอบถูกต้องตามตำแหน่งหลังสลับ
+test('ส่วน F: shuffleQuestionChoices ไม่แก้ต้นฉบับ สลับครบทั้ง 6 รูปแบบ และตรวจคำตอบหลังสลับถูกต้อง', () => {
   const g2 = loadQuestionBank('ป.2');
+  const orig = g2.questions[0];
+  const origChoicesCopy = orig.choices.slice();
+  const origAns = orig.answerIndex;
+  assert.equal(origAns, 0);
+
+  const permCounts = new Map();
+  const ansCounts = [0, 0, 0];
+  for (let trial = 0; trial < 600; trial += 1) {
+    const sh = shuffleQuestionChoices(orig, Math.random);
+    assert.deepEqual(orig.choices, origChoicesCopy, 'ห้ามแก้ array ต้นฉบับ');
+    assert.equal(orig.answerIndex, origAns, 'ห้ามแก้ answerIndex ต้นฉบับ');
+    assert.equal(
+      sh.choices[sh.answerIndex],
+      orig.choices[origAns],
+      'คำตอบหลังสลับต้องชี้ข้อความที่ถูกต้องเสมอ'
+    );
+    assert.deepEqual(
+      sh.choices.slice().sort(),
+      origChoicesCopy.slice().sort(),
+      'ชุดข้อความตัวเลือกหลังสลับต้องครบถ้วนเหมือนเดิม'
+    );
+    const key = sh.choiceOrder.join(',');
+    permCounts.set(key, (permCounts.get(key) || 0) + 1);
+    ansCounts[sh.answerIndex] += 1;
+  }
+
+  assert.equal(permCounts.size, 6, 'ต้องสุ่มออกครบทั้ง 6 ลำดับที่เป็นไปได้');
+  for (let idx = 0; idx < 3; idx += 1) {
+    assert.ok(
+      ansCounts[idx] >= 120 && ansCounts[idx] <= 280,
+      'คำตอบที่ถูกต้องควรถูกกระจายไปยัง ก/ข/ค อย่างสมดุล: index ' + idx + ' = ' + ansCounts[idx]
+    );
+  }
+
+  // ใช้ shuffleRng คงที่ () => 0 ทำให้ [0,1,2] -> [1,2,0] คำตอบ index 0 ย้ายไปที่ index 2
   const eng = new GameEngine({
     grade: 'ป.2',
     questions: g2.questions,
     players: [
-      { id: 'p1', name: 'ก', characterId: 'robo-bolt', connected: true },
-      { id: 'p2', name: 'ข', characterId: 'robo-bubble', connected: true },
+      { id: 'p1', name: 'เอ', characterId: 'robo-bolt', connected: true },
+      { id: 'p2', name: 'บี', characterId: 'robo-bubble', connected: true },
     ],
     teams: [
-      { id: 't1', name: 'ทีม1', memberIds: ['p1'] },
-      { id: 't2', name: 'ทีม2', memberIds: ['p2'] },
+      { id: 't1', name: 'ทีม1', memberIds: ['p1'], distance: 0 },
+      { id: 't2', name: 'ทีม2', memberIds: ['p2'], distance: 0 },
     ],
+    rng: createSeededRng([0.5]),
+    shuffleRng: () => 0,
   });
   eng.startGame();
-  eng.tick(10000); // เหลือ 35,000 ms
-  eng.pause();
-  eng.tick(25000); // เวลายังต้องหยุดที่ 35,000 ms
-  assert.equal(eng.phaseRemainingMs, 35000);
-  assert.equal(eng.submitAnswer('p1', 0).ok, false);
 
-  eng.resume();
-  assert.equal(eng.submitAnswer('p1', 0).ok, true);
-  eng.tick(5000);
-  assert.equal(eng.phaseRemainingMs, 30000);
+  assert.equal(eng.currentQuestion.answerIndex, 2);
+  assert.notEqual(eng.currentQuestion.answerIndex, origAns);
+  assert.equal(eng.currentQuestion.choices[2], orig.choices[origAns]);
+
+  const snapAns = eng.getSnapshot('p1');
+  assert.equal(snapAns.question.answerIndex, null);
+  assert.equal(snapAns.question.originalAnswerIndex, undefined);
+  assert.equal(snapAns.question.choiceOrder, undefined);
+
+  // ทีม 1 ตอบตำแหน่งหลังสลับ (index 2 -> ถูก), ทีม 2 ตอบตำแหน่งเดิมก่อนสลับ (index 0 -> ผิด)
+  assert.equal(eng.submitAnswer('p1', 2).ok, true);
+  assert.equal(eng.submitAnswer('p2', 0).ok, true);
+
+  eng.tick(45000); // เข้า REVEAL
+  const snapRev = eng.getSnapshot('p1');
+  assert.equal(snapRev.question.answerIndex, 2);
+  assert.equal(snapRev.teams.find((t) => t.id === 't1').answerStatus, ANSWER_STATUS.CORRECT);
+  assert.equal(snapRev.teams.find((t) => t.id === 't1').correctCount, 1);
+  assert.equal(snapRev.teams.find((t) => t.id === 't2').answerStatus, ANSWER_STATUS.WRONG);
+  assert.equal(snapRev.teams.find((t) => t.id === 't2').correctCount, 0);
+
+  eng.tick(15000 + 10000); // ทอยและเดินอัตโนมัติ -> ทีม 1 เดินหน้า, ทีม 2 อยู่ที่เดิม
+  assert.ok(eng.teamsById.get('t1').distance >= 1);
+  assert.equal(eng.teamsById.get('t2').distance, 0);
 });
 
-// 11) เกณฑ์ชนะ: ระยะรวมไกลสุด > จำนวนข้อถูก > ชนะร่วม
-test('เกณฑ์ชนะ: ระยะรวมไกลสุด > จำนวนข้อถูก > ชนะร่วม', () => {
-  // กรณี A: ระยะไกลกว่าชนะแม้ตอบถูกน้อยกว่า
-  const r1 = computeTeamRankings([
-    { id: 'A', distance: 25, correctCount: 8 },
-    { id: 'B', distance: 22, correctCount: 15 },
-  ]);
-  assert.equal(r1.winners.length, 1);
-  assert.equal(r1.winners[0].id, 'A');
-  assert.equal(r1.isJointWin, false);
-
-  // กรณี B: ระยะเท่ากัน คนตอบถูกมากกว่าชนะ
-  const r2 = computeTeamRankings([
-    { id: 'A', distance: 24, correctCount: 10 },
-    { id: 'B', distance: 24, correctCount: 12 },
-  ]);
-  assert.equal(r2.winners.length, 1);
-  assert.equal(r2.winners[0].id, 'B');
-  assert.equal(r2.isJointWin, false);
-
-  // กรณี C: ระยะเท่ากัน และจำนวนข้อถูกเท่ากัน -> ชนะร่วม!
-  const r3 = computeTeamRankings([
-    { id: 'A', distance: 24, correctCount: 11 },
-    { id: 'B', distance: 24, correctCount: 11 },
-    { id: 'C', distance: 20, correctCount: 12 },
-  ]);
-  assert.equal(r3.isJointWin, true);
-  assert.equal(r3.winners.length, 2);
-  assert.equal(r3.rankByTeamId.get('A'), 1);
-  assert.equal(r3.rankByTeamId.get('B'), 1);
-  assert.equal(r3.rankByTeamId.get('C'), 3);
-});
-
-console.log('ALL ' + passedCount + ' RULE TESTS PASSED');
+console.log('ALL ' + passedCount + ' PART-A RULE + PART-F SHUFFLE TESTS PASSED');

@@ -2,6 +2,7 @@
 // UI ภาษาไทยทั้งหมด สไตล์ของเล่นสีสด อ่านง่ายสำหรับ ป.2–ป.3
 
 import { ROBOT_CHARACTERS, getCharacterById } from '../../../shared/characters.js';
+import { iconSvg } from './icons.js';
 
 function escapeHtml(str) {
   return String(str == null ? '' : str)
@@ -13,20 +14,84 @@ function escapeHtml(str) {
 
 function renderRobotAvatarBadge(characterId) {
   const ch = getCharacterById(characterId);
+  const shirt = escapeHtml(ch.shirt || ch.primary);
+  const skin = escapeHtml(ch.skin || '#ffdfc4');
+  const hair = escapeHtml(ch.hair || '#4a2a1a');
+  const accent = escapeHtml(ch.accent || '#ffd93b');
+  const style = ch.style || 'pigtails';
+
+  let backHair = '';
+  let topAccessory = '';
+
+  if (style === 'pigtails') {
+    backHair =
+      '<ellipse cx="14" cy="36" rx="7" ry="10" fill="' + hair + '" stroke="#4a2a55" stroke-width="2.4"/>' +
+      '<ellipse cx="50" cy="36" rx="7" ry="10" fill="' + hair + '" stroke="#4a2a55" stroke-width="2.4"/>' +
+      '<circle cx="17" cy="28" r="3.2" fill="' + accent + '" stroke="#4a2a55" stroke-width="1.6"/>' +
+      '<circle cx="47" cy="28" r="3.2" fill="' + accent + '" stroke="#4a2a55" stroke-width="1.6"/>';
+  } else if (style === 'cap') {
+    topAccessory =
+      '<path d="M16 25 C18 11 46 11 48 25 Z" fill="' + shirt + '" stroke="#4a2a55" stroke-width="2.4"/>' +
+      '<rect x="18" y="21" width="32" height="5" rx="2.5" fill="' + shirt + '" stroke="#4a2a55" stroke-width="2.2"/>' +
+      '<circle cx="32" cy="13" r="3" fill="' + accent + '" stroke="#4a2a55" stroke-width="1.6"/>';
+  } else if (style === 'bun') {
+    backHair =
+      '<circle cx="32" cy="13" r="7.5" fill="' + hair + '" stroke="#4a2a55" stroke-width="2.4"/>' +
+      '<circle cx="38" cy="17" r="3.5" fill="' + accent + '" stroke="#4a2a55" stroke-width="1.6"/>';
+  } else if (style === 'spiky') {
+    backHair =
+      '<polygon points="22,22 18,9 29,18" fill="' + hair + '" stroke="#4a2a55" stroke-width="2.2" stroke-linejoin="round"/>' +
+      '<polygon points="27,18 32,6 37,18" fill="' + hair + '" stroke="#4a2a55" stroke-width="2.2" stroke-linejoin="round"/>' +
+      '<polygon points="35,18 46,9 42,22" fill="' + hair + '" stroke="#4a2a55" stroke-width="2.2" stroke-linejoin="round"/>';
+  } else if (style === 'catEars') {
+    backHair =
+      '<polygon points="17,24 14,9 27,18" fill="' + shirt + '" stroke="#4a2a55" stroke-width="2.2" stroke-linejoin="round"/>' +
+      '<polygon points="18,21 16.5,13 24,18" fill="' + accent + '"/>' +
+      '<polygon points="47,24 50,9 37,18" fill="' + shirt + '" stroke="#4a2a55" stroke-width="2.2" stroke-linejoin="round"/>' +
+      '<polygon points="46,21 47.5,13 40,18" fill="' + accent + '"/>';
+  } else if (style === 'partyHat') {
+    topAccessory =
+      '<polygon points="24,20 32,5 40,20" fill="' + accent + '" stroke="#4a2a55" stroke-width="2.2" stroke-linejoin="round"/>' +
+      '<circle cx="32" cy="5" r="3.2" fill="' + shirt + '" stroke="#4a2a55" stroke-width="1.6"/>';
+  } else if (style === 'bigBow') {
+    topAccessory =
+      '<ellipse cx="24" cy="15" rx="7" ry="4.5" transform="rotate(-15 24 15)" fill="' + shirt + '" stroke="#4a2a55" stroke-width="2"/>' +
+      '<ellipse cx="40" cy="15" rx="7" ry="4.5" transform="rotate(15 40 15)" fill="' + shirt + '" stroke="#4a2a55" stroke-width="2"/>' +
+      '<circle cx="32" cy="16" r="3.2" fill="' + accent + '" stroke="#4a2a55" stroke-width="1.6"/>';
+  } else if (style === 'beret') {
+    topAccessory =
+      '<ellipse cx="30" cy="16" rx="16" ry="6.5" transform="rotate(-10 30 16)" fill="' + shirt + '" stroke="#4a2a55" stroke-width="2.2"/>' +
+      '<rect x="27" y="8" width="3" height="5" rx="1.5" transform="rotate(-12 28 10)" fill="' + accent + '" stroke="#4a2a55" stroke-width="1.2"/>';
+  }
+
   return (
-    '<div class="robot-preview-badge" style="background:' +
-    ch.primary +
-    ';border-color:' +
-    ch.visor +
-    '">' +
-    '<div class="robot-preview-visor" style="background:' +
-    ch.visor +
-    '">' +
-    '<span class="robot-eye"></span><span class="robot-eye"></span>' +
-    '</div>' +
-    '<div class="robot-preview-chest" style="background:' +
-    ch.secondary +
-    '"></div>' +
+    '<div class="chibi-avatar-wrap" aria-hidden="true">' +
+    '<svg class="chibi-avatar-svg" viewBox="0 0 64 64" width="56" height="56">' +
+    backHair +
+    // ลำตัวเสื้อจิ๋ว
+    '<path d="M21 58 C21 47 43 47 43 58 Z" fill="' + shirt + '" stroke="#4a2a55" stroke-width="2.4"/>' +
+    '<circle cx="32" cy="54" r="2.4" fill="#ffffff"/>' +
+    // หูซ้าย-ขวา
+    '<circle cx="15.5" cy="36" r="3.5" fill="' + skin + '" stroke="#4a2a55" stroke-width="2"/>' +
+    '<circle cx="48.5" cy="36" r="3.5" fill="' + skin + '" stroke="#4a2a55" stroke-width="2"/>' +
+    // หัวโตกลมน่ารัก
+    '<ellipse cx="32" cy="35" rx="16.5" ry="15.5" fill="' + skin + '" stroke="#4a2a55" stroke-width="2.4"/>' +
+    // ผมครอบบนและหน้าม้า
+    '<path d="M15.5 33 C16 17 48 17 48.5 33 C43 26 37 28 32 25 C27 28 21 26 15.5 33 Z" fill="' + hair + '" stroke="#4a2a55" stroke-width="2.2" stroke-linejoin="round"/>' +
+    topAccessory +
+    // ตาโตเป็นประกาย + แววตา 2 จุด
+    '<ellipse cx="25.5" cy="36.5" rx="3.2" ry="4.1" fill="#2b1b3d"/>' +
+    '<circle cx="26.6" cy="35.1" r="1.2" fill="#ffffff"/>' +
+    '<circle cx="24.8" cy="38" r="0.65" fill="#ffffff"/>' +
+    '<ellipse cx="38.5" cy="36.5" rx="3.2" ry="4.1" fill="#2b1b3d"/>' +
+    '<circle cx="39.6" cy="35.1" r="1.2" fill="#ffffff"/>' +
+    '<circle cx="37.8" cy="38" r="0.65" fill="#ffffff"/>' +
+    // แก้มชมพูระเรื่อ
+    '<ellipse cx="20.5" cy="40.5" rx="3.2" ry="1.9" fill="#ff8c9e" opacity="0.88"/>' +
+    '<ellipse cx="43.5" cy="40.5" rx="3.2" ry="1.9" fill="#ff8c9e" opacity="0.88"/>' +
+    // ปากยิ้มน่ารัก
+    '<path d="M29 42.2 Q32 45.2 35 42.2" fill="none" stroke="#b23a55" stroke-width="2.1" stroke-linecap="round"/>' +
+    '</svg>' +
     '</div>'
   );
 }
@@ -264,7 +329,9 @@ export class StudentScreens {
     return (
       '<div class="lobby-card join-card">' +
       '<div class="lobby-brand">' +
-      '<h1>Robo-Loop Speedway</h1>' +
+      '<h1 class="icon-heading">' +
+      iconSvg('star', 30) +
+      ' Robo-Loop Speedway</h1>' +
       '<p>เกมกระดานตอบคำถาม วิชาวิทยาการคำนวณ ป.2–ป.3</p>' +
       '</div>' +
       this._renderStepper('join') +
@@ -286,7 +353,9 @@ export class StudentScreens {
       '</label>' +
       '<button type="submit" class="primary-btn large"' +
       (wsStatus === 'connected' ? '' : ' disabled') +
-      '>เข้าห้องเรียน</button>' +
+      '>' +
+      iconSvg('play', 24) +
+      ' เข้าห้องเรียน</button>' +
       '</form>' +
       '<div class="join-footer">' +
       '<span class="conn-dot ' +
@@ -294,7 +363,9 @@ export class StudentScreens {
       '">' +
       connText +
       '</span>' +
-      '<a class="teacher-link" href="/teacher">สำหรับคุณครู (สร้าง/คุมห้อง)</a>' +
+      '<a class="teacher-link" href="/teacher">' +
+      iconSvg('crown', 16) +
+      ' สำหรับคุณครู (สร้าง/คุมห้อง)</a>' +
       '</div>' +
       '</div>'
     );
@@ -319,6 +390,9 @@ export class StudentScreens {
         '<span class="char-name">' +
         escapeHtml(ch.name) +
         '</span>' +
+        '<span class="char-style-tag">' +
+        escapeHtml(ch.styleLabel || '') +
+        '</span>' +
         '</button>';
     }
     gridHtml += '</div>';
@@ -340,11 +414,15 @@ export class StudentScreens {
       ' คน)</span>' +
       '</div>' +
       this._renderStepper('character') +
-      '<h2 class="section-title">เลือกหุ่นยนต์ประจำตัวของคุณ</h2>' +
+      '<h2 class="section-title">เลือกตัวละครจิบิประจำตัวของคุณ</h2>' +
       errHtml +
       gridHtml +
       '<div class="lobby-actions">' +
-      '<button type="button" class="primary-btn large" data-action="confirm-char">ยืนยันหุ่นยนต์นี้ ไปขั้นจับคู่ →</button>' +
+      '<button type="button" class="primary-btn large" data-action="confirm-char">' +
+      iconSvg('check', 24) +
+      ' ยืนยันตัวละครนี้ ไปขั้นจับคู่ ' +
+      iconSvg('arrowRight', 24) +
+      '</button>' +
       '</div>' +
       '</div>'
     );

@@ -35,10 +35,19 @@ if not exist "dist\client\index.html" (
   )
 )
 
+if "%TEACHER_PASSWORD%"=="" (
+  echo.
+  echo [แจ้งเตือน] ยังไม่ได้ตั้งตัวแปรสภาพแวดล้อม TEACHER_PASSWORD
+  echo หน้า /teacher จะถูกปิดการเข้าถึงจนกว่าจะตั้งค่า TEACHER_PASSWORD
+  set /p TEACHER_PASSWORD=กรุณาตั้งรหัสผ่านหน้าคุณครูสำหรับรอบนี้ (กด Enter เพื่อเปิดเฉพาะหน้านักเรียน): 
+)
+
 echo.
 echo กำลังเปิดเซิร์ฟเวอร์ Robo-Loop Speedway บนพอร์ต 3000...
 echo (หาก Windows Firewall ถาม ให้กด Allow access)
 echo.
-start "" "http://localhost:3000/teacher"
+if not "%TEACHER_PASSWORD%"=="" (
+  start "" "http://localhost:3000/teacher"
+)
 node server/index.js
 pause

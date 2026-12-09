@@ -21,6 +21,12 @@ function randomToken(bytes) {
   return crypto.randomBytes(bytes || 16).toString('hex');
 }
 
+function verifySecret(input, expected) {
+  const a = crypto.createHash('sha256').update(String(input || ''), 'utf8').digest();
+  const b = crypto.createHash('sha256').update(String(expected || ''), 'utf8').digest();
+  return crypto.timingSafeEqual(a, b);
+}
+
 export class RoomManager {
   constructor(opts) {
     this.rooms = new Map(); // roomCode -> room
@@ -28,6 +34,17 @@ export class RoomManager {
     this.tickIntervalMs = (opts && opts.tickIntervalMs) || 250;
     this.questionLoader = (opts && opts.questionLoader) || loadQuestionBank;
     this.rngFactory = (opts && opts.rngFactory) || null;
+    this.shuffleRngFactory = (opts && opts.shuffleRngFactory) || null;
+
+    const rawPass =
+      opts && opts.teacherPassword !== undefined
+        ? opts.teacherPassword
+        : process.env.TEACHER_PASSWORD;
+    this.teacherPasswordConfigured =
+      typeof rawPass === 'string' && rawPass.trim().length > 0;
+    this.teacherPassword = this.teacherPasswordConfigured ? rawPass.trim() : null;
+    this.authorizedTeacherSockets = new Set();
+    this.teacherAuthTokens = new Set();
   }
 
   _generateRoomCode() {
@@ -62,6 +79,9 @@ export class RoomManager {
         return;
 
       // --- ฝั่งครู ---
+      case MSG.TEACHER_AUTH:
+        this._onTeacherAuth(ws, p);
+        return;
       case MSG.TEACHER_CREATE_ROOM:
         this._onTeacherCreateRoom(ws, p);
         return;
@@ -82,6 +102,9 @@ export class RoomManager {
         return;
       case MSG.TEACHER_RESUME_GAME:
         this._onTeacherPauseGame(ws, false);
+        return;
+      case MSG.TEACHER_END_GAME:
+        this._onTeacherEndGame(ws);
         return;
       case MSG.TEACHER_CLOSE_ROOM:
         this._onTeacherCloseRoom(ws);
@@ -125,6 +148,7 @@ export class RoomManager {
   }
 
   handleDisconnect(ws) {
+    this.authorizedTeacherSockets.delete(ws);
     const binding = this.socketBindings.get(ws);
     if (!binding) return;
     this.socketBindings.delete(ws);
@@ -154,7 +178,90 @@ export class RoomManager {
 
   // ==================== คำสั่งฝั่งครู ====================
 
+  _isSocketOrPayloadAuthorized(ws, payload) {
+    if (!this.teacherPasswordConfigured || !this.teacherPassword) return false;
+    if (this.authorizedTeacherSockets.has(ws)) return true;
+    const p = payload || {};
+    if (typeof p.authToken === 'string' && this.teacherAuthTokens.has(p.authToken)) {
+      this.authorizedTeacherSockets.add(ws);
+      return true;
+    }
+    if (typeof p.password === 'string' && verifySecret(p.password.trim(), this.teacherPassword)) {
+      this.authorizedTeacherSockets.add(ws);
+      return true;
+    }
+    return false;
+  }
+
+  _onTeacherAuth(ws, payload) {
+    if (!this.teacherPasswordConfigured || !this.teacherPassword) {
+      sendWs(ws, MSG.TEACHER_AUTH_RESULT, {
+        ok: false,
+        code: 'TEACHER_PASSWORD_NOT_CONFIGURED',
+        message:
+          'ปิดการเข้าถึงโหมดคุณครูชั่วคราว: ยังไม่ได้ตั้งค่า Environment Variable TEACHER_PASSWORD บนเซิร์ฟเวอร์',
+      });
+      return;
+    }
+
+    const p = payload || {};
+    if (typeof p.authToken === 'string' && p.authToken.length > 0 && !p.password) {
+      if (this.teacherAuthTokens.has(p.authToken)) {
+        this.authorizedTeacherSockets.add(ws);
+        sendWs(ws, MSG.TEACHER_AUTH_RESULT, {
+          ok: true,
+          authToken: p.authToken,
+          restored: true,
+        });
+      } else {
+        sendWs(ws, MSG.TEACHER_AUTH_RESULT, {
+          ok: false,
+          code: 'AUTH_TOKEN_EXPIRED',
+          silent: true,
+          message: 'เซสชันครูหมดอายุ กรุณาใส่รหัสผ่านอีกครั้ง',
+        });
+      }
+      return;
+    }
+
+    const inputPassword = String(p.password || '').trim();
+    if (!inputPassword || !verifySecret(inputPassword, this.teacherPassword)) {
+      sendWs(ws, MSG.TEACHER_AUTH_RESULT, {
+        ok: false,
+        code: 'INVALID_TEACHER_PASSWORD',
+        message: 'รหัสผ่านคุณครูไม่ถูกต้อง กรุณาลองใหม่',
+      });
+      return;
+    }
+
+    const authToken = randomToken(16);
+    this.teacherAuthTokens.add(authToken);
+    this.authorizedTeacherSockets.add(ws);
+    sendWs(ws, MSG.TEACHER_AUTH_RESULT, {
+      ok: true,
+      authToken,
+      restored: false,
+    });
+  }
+
   _onTeacherCreateRoom(ws, payload) {
+    if (!this.teacherPasswordConfigured || !this.teacherPassword) {
+      sendWs(ws, MSG.ACTION_ERROR, {
+        code: 'TEACHER_PASSWORD_NOT_CONFIGURED',
+        message:
+          'ปิดการเข้าถึงโหมดคุณครูชั่วคราว: ยังไม่ได้ตั้งค่า Environment Variable TEACHER_PASSWORD บนเซิร์ฟเวอร์',
+      });
+      return;
+    }
+
+    if (!this._isSocketOrPayloadAuthorized(ws, payload)) {
+      sendWs(ws, MSG.ACTION_ERROR, {
+        code: 'TEACHER_AUTH_REQUIRED',
+        message: 'กรุณาใส่รหัสผ่านคุณครูก่อนสร้างห้องเรียน',
+      });
+      return;
+    }
+
     const grade = payload.grade === 'ป.3' ? 'ป.3' : 'ป.2';
     // ตรวจสอบคลังคำถามก่อนสร้างห้อง
     try {
@@ -198,6 +305,15 @@ export class RoomManager {
   }
 
   _onTeacherReconnect(ws, payload) {
+    if (!this.teacherPasswordConfigured || !this.teacherPassword) {
+      sendWs(ws, MSG.ACTION_ERROR, {
+        code: 'TEACHER_PASSWORD_NOT_CONFIGURED',
+        message:
+          'ปิดการเข้าถึงโหมดคุณครูชั่วคราว: ยังไม่ได้ตั้งค่า Environment Variable TEACHER_PASSWORD บนเซิร์ฟเวอร์',
+      });
+      return;
+    }
+
     const room = this.getRoom(payload.roomCode);
     if (!room || room.teacherToken !== payload.teacherToken) {
       sendWs(ws, MSG.ACTION_ERROR, {
@@ -207,6 +323,7 @@ export class RoomManager {
       return;
     }
 
+    this.authorizedTeacherSockets.add(ws);
     this._unbindSocketOnly(ws);
     if (room.teacherWs && room.teacherWs !== ws) {
       this.socketBindings.delete(room.teacherWs);
@@ -326,12 +443,16 @@ export class RoomManager {
     room.status = 'PLAYING';
 
     const rng = this.rngFactory ? this.rngFactory(room.code) : Math.random;
+    const shuffleRng = this.shuffleRngFactory
+      ? this.shuffleRngFactory(room.code)
+      : () => crypto.randomInt(0, 0x100000000) / 0x100000000;
     room.engine = new GameEngine({
       grade: room.grade,
       questions: bank.questions,
       players: teamBuild.players,
       teams: teamBuild.teams,
       rng,
+      shuffleRng,
       onEvent: (evt) => {
         if (evt.type === 'GAME_FINISHED') {
           room.status = 'FINISHED';
@@ -365,6 +486,22 @@ export class RoomManager {
       return;
     }
     room.lastTickAt = Date.now();
+    this._broadcastRoomState(room);
+  }
+
+  _onTeacherEndGame(ws) {
+    const room = this._requireTeacherRoom(ws);
+    if (!room || !room.engine) {
+      if (room) sendWs(ws, MSG.ACTION_ERROR, { message: 'เกมยังไม่เริ่ม' });
+      return;
+    }
+    const res = room.engine.endGameNow('teacher_ended');
+    if (!res.ok) {
+      sendWs(ws, MSG.ACTION_ERROR, { message: res.error });
+      return;
+    }
+    room.status = 'FINISHED';
+    this._stopRoomTimer(room);
     this._broadcastRoomState(room);
   }
 
@@ -813,7 +950,6 @@ export class RoomManager {
           name: p.name + ' & ' + partner.name,
           type: 'pair',
           memberIds: [p.id, partner.id],
-          lane: (teamSeq - 1) % GAME_CONFIG.LANE_COUNT,
         });
       } else {
         visited.add(p.id);
@@ -823,7 +959,6 @@ export class RoomManager {
           name: p.name + ' (เดี่ยว)',
           type: 'solo',
           memberIds: [p.id],
-          lane: (teamSeq - 1) % GAME_CONFIG.LANE_COUNT,
         });
       }
     });
@@ -907,10 +1042,15 @@ export class RoomManager {
     let gameSnapshot = null;
     if (room.engine) {
       gameSnapshot = room.engine.getSnapshot(role === 'player' ? viewerPlayerId : null);
-      // ครูเห็นคำตอบที่ถูกบนแผงควบคุมเพื่อช่วยสอนได้ด้วย (แยกฟิลด์เฉพาะครู ไม่ส่งให้นักเรียน!)
+      // ครูเห็นคำตอบที่ถูกบนแผงควบคุมหลังหมดช่วงตอบเท่านั้น (ช่วงนักเรียนกำลังตอบ ห้ามส่ง/แสดงเฉลย!)
       if (role === 'teacher' && room.engine.currentQuestion) {
-        gameSnapshot.teacherAnswerIndex = room.engine.currentQuestion.answerIndex;
-        gameSnapshot.teacherExplanation = room.engine.currentQuestion.explanation;
+        const canRevealAnswer = room.engine.phase !== GAME_PHASE.ANSWERING;
+        gameSnapshot.teacherAnswerIndex = canRevealAnswer
+          ? room.engine.currentQuestion.answerIndex
+          : null;
+        gameSnapshot.teacherExplanation = canRevealAnswer
+          ? room.engine.currentQuestion.explanation
+          : null;
       }
     }
 
